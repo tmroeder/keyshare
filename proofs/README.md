@@ -1,6 +1,8 @@
 # Proofs
 
-Three layers, each a Lake project or library:
+Three layers, each a Lake project or library. `paper/keyshare-proofs.pdf`
+explains all of them in ordinary mathematical notation (source:
+`paper/keyshare-proofs.tex`, built with `latexmk -xelatex`).
 
 | Directory | About | Checked with |
 |---|---|---|

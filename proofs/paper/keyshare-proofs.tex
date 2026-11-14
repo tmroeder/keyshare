@@ -1,0 +1,846 @@
+\documentclass[11pt]{article}
+
+\usepackage{fontspec}
+\setmonofont{DejaVu Sans Mono}[Scale=0.82]
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage[margin=1.1in]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{fancyvrb}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\F}{\mathbb{F}}
+\newcommand{\GF}[1]{\mathrm{GF}(#1)}
+\newcommand{\View}{\mathrm{View}}
+\newcommand{\lean}[1]{\texttt{#1}}
+\DeclareMathOperator{\Coeffs}{Coeffs}
+
+\fvset{fontsize=\small,frame=leftline,framerule=0.6pt,rulecolor=\color{black!30},xleftmargin=1em}
+
+\title{Secret Sharing and Error Correction in \texttt{keyshare}:\\ What the Lean Proofs Establish}
+\author{}
+\date{14 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+\texttt{keyshare} encrypts a file and splits the key into shares, by XOR
+(all $N$ shares needed) or by byte-wise Shamir sharing over $\GF{2^8}$ (any
+$T$ of $N$). Format~2, the Rust version, also prints the ciphertext and the
+shares as pages of checksummed lines protected by a Reed--Solomon code, so
+that faded or mistyped lines can be rebuilt. This note explains the
+machine-checked Lean proofs in \texttt{proofs/}.
+Part~I covers format~1, the original Go scheme. Byte-wise Shamir sharing is
+perfectly secret, so it gives the same guarantee as one instance over a large
+field such as $\GF{2^{256}}$.
+Part~II covers format~2. Over any field, it proves that interpolation
+through enough points is unique and that the Lagrange formula the code
+computes is correct. It proves that any $k$ correct lines of a block rebuild
+the block, and that a Berlekamp--Welch result that passes the code's own
+check is the right one. It also proves that both sharing schemes recover the
+secret and reveal nothing about the 32-byte key to a coalition that is
+missing shares.
+Part~III relates the mathematics to the Rust code: the plan for proving
+things about the code itself through the Aeneas translation to Lean, and
+what that translation does and doesn't guarantee.
+\end{abstract}
+
+\section{Summary of results}
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Result & Lean name & Section \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Part I: format 1 (\texttt{proofs/V1})}}\\
+Perfect secrecy is preserved by parallel composition & \lean{parallel\_perfect} & \ref{sec:parallel} \\
+Shamir over any field is perfectly secret ($\le t-1$ points) & \lean{shamir\_perfect} & \ref{sec:shamir} \\
+Byte-wise Shamir is perfectly secret & \lean{bytewise\_shamir\_perfect} & \ref{sec:parallel} \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Part II: format 2 (\texttt{proofs/V2})}}\\
+A polynomial of degree $<k$ with $k$ roots is zero & \lean{eval\_zero\_of\_roots} & \ref{sec:poly} \\
+Polynomials of degree $<k$ agreeing at $k$ points are equal & \lean{poly\_eq\_of\_agree} & \ref{sec:poly} \\
+The Lagrange formula is correct & \lean{lagrange\_correct} & \ref{sec:poly} \\
+Data and parity lie on one polynomial & \lean{codeword\_is\_poly} & \ref{sec:rs} \\
+Any $k$ correct lines rebuild the data & \lean{erasure\_decode} & \ref{sec:rs} \\
+Decoding within $(n-k)/2$ errors is unique & \lean{unique\_decoding} & \ref{sec:rs} \\
+Berlekamp--Welch's checked output is right & \lean{berlekamp\_welch\_output\_correct} & \ref{sec:rs} \\
+Shamir: any $t$ shares give the secret & \lean{shamir\_recover} & \ref{sec:sharing} \\
+Shamir: corrupted extra shares are corrected & \lean{shamir\_robust\_recover} & \ref{sec:sharing} \\
+XOR: all the shares give the secret & \lean{xor\_recover} & \ref{sec:sharing} \\
+XOR is perfectly secret & \lean{xor\_perfect} & \ref{sec:sharing} \\
+Shamir is perfectly secret on the 32-byte key & \lean{shamir\_key\_perfect} & \ref{sec:sharing} \\
+XOR is perfectly secret on the 32-byte key & \lean{xor\_key\_perfect} & \ref{sec:sharing} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+The formalization uses Lean~4.28 with only its core library (no Mathlib); it
+also builds with Lean~4.36, the version the Aeneas library uses. Fields are
+instances of Lean's \lean{Lean.Grind.Field} class, so every theorem holds for
+$\GF{2^8}$, for $\GF{2^{256}}$ and for any other field. The proofs contain no
+\lean{sorry} and use only Lean's three standard axioms (\lean{propext},
+\lean{Classical.choice}, \lean{Quot.sound}).
+
+\part{Format 1: byte-wise Shamir sharing}
+
+\section{The model}\label{sec:model}
+
+Let $\F$ be a field and fix a threshold $t \ge 1$. Write $m = t-1$ for the
+number of random coefficients.
+
+\begin{definition}[Shamir sharing]
+For a secret $s\in\F$ and coefficients $c = (c_1,\dots,c_m)\in\F^m$, let
+\[
+  f_{s,c}(X) \;=\; s + c_1 X + c_2 X^2 + \dots + c_m X^m .
+\]
+Party $x \in \F$ receives the share $f_{s,c}(x)$. A coalition holding the
+shares at the points $x_1,\dots,x_k$ sees
+\[
+  \View_s(c) \;=\; \bigl(f_{s,c}(x_1),\dots,f_{s,c}(x_k)\bigr) \in \F^k .
+\]
+In Lean, $f_{s,c}(x)$ is \lean{shareAt s c x} and $\View_s(c)$ is
+\lean{view xs s c}. Polynomials are coefficient lists evaluated by Horner's
+rule: writing $H_c(X) = c_1 + c_2X + \dots + c_mX^{m-1}$, we have
+$f_{s,c}(x) = s + x\,H_c(x)$.
+\end{definition}
+
+In \texttt{keyshare}, $\F = \GF{2^8}$ with the reduction polynomial
+$X^8+X^4+X^3+X^2+1$ (\texttt{0x11d}). Party $j$ gets the point $x_j = j$ for
+$j = 1,\dots,n$, and each byte of the key is shared with its own coefficient
+vector.
+
+\section{Perfect secrecy}\label{sec:secrecy}
+
+The classical definition (Shannon) says the coalition's view is independent of
+the secret. For schemes whose randomness is drawn uniformly from a finite set,
+that is equivalent to a purely combinatorial statement, which is the one the
+Lean proof uses.
+
+\begin{definition}[\lean{PerfectlySecret}]\label{def:ps}
+Let $S$ be a set of secrets, $R$ a set of random choices and
+$\View : S \times R \to V$. The scheme is \emph{perfectly secret} if for all
+$s,s' \in S$ there is a bijection $\sigma : R \to R$ with
+\[
+  \View_s(r) \;=\; \View_{s'}(\sigma(r)) \qquad\text{for every } r\in R.
+\]
+In Lean the bijection is given with an explicit inverse $\tau$, satisfying
+$\tau\circ\sigma = \mathrm{id}$ and $\sigma\circ\tau=\mathrm{id}$.
+\end{definition}
+
+\begin{lemma}[From bijections to distributions]\label{lem:dist}
+Let $R$ be finite and let $r$ be drawn uniformly from $R$. If the scheme is
+perfectly secret, then for every $s,s'$ and every $v\in V$,
+\[
+  \Pr_r\bigl[\View_s(r) = v\bigr] \;=\; \Pr_r\bigl[\View_{s'}(r) = v\bigr].
+\]
+Consequently, for any prior distribution on the secret that is independent of
+$r$, the view is independent of the secret:
+$\Pr[S = s \mid \View = v] = \Pr[S=s]$.
+\end{lemma}
+
+\begin{proof}
+Let $A = \{r : \View_s(r) = v\}$ and $B = \{r : \View_{s'}(r) = v\}$. If
+$r\in A$ then $\View_{s'}(\sigma r) = \View_s(r) = v$, so $\sigma$ maps $A$
+into $B$. If $r'\in B$ then $r = \tau r'$ satisfies $\sigma r = r'$, so
+$\View_s(r) = \View_{s'}(r') = v$ and $r\in A$. Hence $\sigma$ restricts to a
+bijection $A\to B$, so $|A|=|B|$ and both probabilities equal $|A|/|R|$. Write
+$p_v$ for this common value. Then $\Pr[S=s,\View=v] = \Pr[S=s]\,p_v$ for every
+$s$, which is independence.
+\end{proof}
+
+\begin{remark}
+The converse holds as well: if every $s$ has the same preimage counts, one can
+build $\sigma$ by matching preimages. So \cref{def:ps} is exactly perfect
+secrecy for uniformly random choices. \Cref{lem:dist} is the standard bridge
+from the combinatorial statement to probability. It is not itself formalized,
+because Lean's core library has no probability theory. The Lean theorems state
+the bijection form.
+\end{remark}
+
+\section{Shamir sharing over any field is perfectly secret}\label{sec:shamir}
+
+The usual proof argues that the evaluation map at $t-1$ distinct non-zero
+points is a Vandermonde system and hence invertible. The Lean proof uses a
+shorter argument that needs neither Vandermonde determinants nor root
+counting: changing the secret from $s$ to $s'$ is undone by \emph{adding a fixed
+vector to the coefficients}, and a translation is obviously a bijection.
+
+\subsection{The shift polynomial}
+
+\begin{lemma}[\lean{exists\_shift}]\label{lem:shift}
+Let $y_1,\dots,y_k\in\F$ be non-zero, let $m\ge k$, and let $\delta\in\F$. There
+is a coefficient vector $d\in\F^m$ such that
+\[
+  y_i \, H_d(y_i) \;=\; \delta \qquad\text{for } i = 1,\dots,k.
+\]
+Equivalently, the polynomial $g(X) = X\,H_d(X)$ has degree at most $m$, has
+$g(0) = 0$, and takes the value $\delta$ at every $y_i$.
+\end{lemma}
+
+\begin{proof}
+Define polynomials $P_j$ and $Q_j$ for $j=0,\dots,k$ by
+\[
+  P_0 = 1,\quad Q_0 = 0,\qquad
+  P_j = \bigl(1 - y_j^{-1}X\bigr)\,P_{j-1},\quad
+  Q_j = Q_{j-1} + y_j^{-1}P_{j-1}.
+\]
+(This is \lean{build} in the Lean file.) Thus
+$P_k(X) = \prod_{i=1}^{k}(1 - X/y_i)$, $\deg P_j \le j$ and $\deg Q_j \le j-1$.
+
+\emph{Invariant} (\lean{build\_inv}): $X\,Q_j(X) = 1 - P_j(X)$. This holds
+for $j=0$, and inductively
+\[
+  X Q_j = X Q_{j-1} + y_j^{-1} X P_{j-1}
+        = 1 - P_{j-1} + y_j^{-1}X P_{j-1}
+        = 1 - \bigl(1 - y_j^{-1}X\bigr)P_{j-1}
+        = 1 - P_j .
+\]
+
+\emph{Roots} (\lean{build\_root}): $P_k(y_i) = 0$ for every $i\le k$. The
+factor $1 - y_i^{-1}X$ vanishes at $X = y_i$ because $y_i^{-1}y_i = 1$, which
+needs $y_i\ne 0$.
+
+Now let $d$ be the coefficient list of $\delta Q_k$, padded with zeros to length
+$m$. This is possible because $Q_k$ has at most $k\le m$ coefficients, and
+padding doesn't change the value (\lean{horner\_pad}). Then for each $i$,
+\[
+  y_i\,H_d(y_i) = \delta\, y_i\, Q_k(y_i) = \delta\bigl(1 - P_k(y_i)\bigr) = \delta.
+  \qedhere
+\]
+\end{proof}
+
+In closed form, $g(X) = \delta\bigl(1 - \prod_{i}(1 - X/y_i)\bigr)$. It is the
+polynomial that is $0$ at $X=0$ and $\delta$ at every coalition point.
+
+\subsection{The theorem}
+
+\begin{theorem}[\lean{shamir\_perfect}]\label{thm:shamir}
+Let $x_1,\dots,x_k\in\F$ be non-zero with $k \le m = t-1$. Then Shamir sharing,
+with randomness $R = \F^m$ and coalition view $\View_s(c)$, is perfectly
+secret.
+\end{theorem}
+
+\begin{proof}
+Fix secrets $s,s'$. Apply \cref{lem:shift} to the points $x_1,\dots,x_k$ with
+$\delta = s - s'$ to get $d\in\F^m$ with $x_i H_d(x_i) = s-s'$. Define
+\[
+  \sigma(c) = c + d, \qquad \tau(c) = c - d
+\]
+(coefficient-wise; \lean{addL} in Lean, with \lean{addL\_cancel} and
+\lean{addL\_cancel'} giving $\tau\circ\sigma=\sigma\circ\tau=\mathrm{id}$).
+Since Horner evaluation is additive (\lean{horner\_addL}),
+$H_{c+d} = H_c + H_d$, so for every coalition point $x_i$,
+\[
+  f_{s',\,\sigma(c)}(x_i)
+  = s' + x_i H_c(x_i) + x_i H_d(x_i)
+  = s' + x_i H_c(x_i) + (s - s')
+  = f_{s,c}(x_i).
+\]
+Hence $\View_s(c) = \View_{s'}(\sigma(c))$ for every $c$.
+\end{proof}
+
+Concretely, $f_{s',\sigma(c)} = f_{s,c} - (s-s') + g$, where $g$ is the shift
+polynomial. That is the same polynomial with its constant term moved from $s$
+to $s'$ and corrected at the coalition's points.
+
+\begin{remark}[What the hypotheses do]
+\leavevmode
+\begin{itemize}[nosep]
+  \item \emph{Non-zero points} are essential: a share at $x = 0$ is
+        $f_{s,c}(0) = s$, the secret itself.
+  \item \emph{$k\le t-1$} is essential: $t$ shares determine $f_{s,c}$, and
+        hence $s$, by interpolation.
+  \item \emph{Distinctness} of the points is \emph{not} needed for secrecy. A
+        repeated point only repeats information the coalition already has.
+        The Lean statement accordingly has no distinctness hypothesis.
+        (Reconstruction does need distinct points, and the code
+        rejects duplicate share numbers.)
+  \item The coefficients must be \emph{uniform on all of $\F^m$}. The bijection
+        $\sigma$ is a translation of $\F^m$, and translation doesn't preserve a
+        smaller set such as $(\F\setminus\{0\})^m$.
+\end{itemize}
+\end{remark}
+
+\section{Parallel composition and the byte-wise scheme}\label{sec:parallel}
+
+\begin{theorem}[\lean{parallel\_perfect}]\label{thm:parallel}
+Let $\View : S\times R\to V$ be perfectly secret and let $I$ be any index set.
+Define the parallel scheme on secrets $S^I$ and randomness $R^I$ by
+\[
+  \View^{I}_{\mathbf s}(\mathbf r) \;=\; \bigl(\View_{s_i}(r_i)\bigr)_{i\in I}.
+\]
+Then the parallel scheme is perfectly secret.
+\end{theorem}
+
+\begin{proof}
+Fix $\mathbf s,\mathbf s'\in S^I$. For each $i$, perfect secrecy gives
+$\sigma_i,\tau_i$ with $\View_{s_i}(r) = \View_{s_i'}(\sigma_i r)$; choose them
+for all $i$ at once (the axiom of choice in Lean, \lean{Classical.choose}).
+Set $\sigma(\mathbf r)_i = \sigma_i(r_i)$ and $\tau(\mathbf r)_i = \tau_i(r_i)$.
+These are mutually inverse coordinate by coordinate, and
+\[
+  \View^I_{\mathbf s}(\mathbf r)_i
+  = \View_{s_i}(r_i)
+  = \View_{s'_i}(\sigma_i r_i)
+  = \View^I_{\mathbf s'}(\sigma\mathbf r)_i . \qedhere
+\]
+\end{proof}
+
+Uniform randomness on $R^I$ is the product of uniform distributions on each
+coordinate, i.e.\ each instance gets independent fresh randomness. That is what
+the code does: it reads $|{\rm secret}|\cdot(t-1)$ uniformly random bytes and
+gives each secret byte its own disjoint block of $t-1$ coefficients.
+
+\begin{corollary}[\lean{bytewise\_shamir\_perfect}]\label{cor:bytewise}
+Let $k\ge 0$ and let $x_1,\dots,x_\ell\in\F$ be non-zero with $\ell\le t-1$.
+Sharing a secret $\mathbf s\in\F^k$ by $k$ independent Shamir instances, all
+evaluated at the same points, is perfectly secret for the whole vector
+$\mathbf s$.
+\end{corollary}
+
+\begin{proof}
+\Cref{thm:parallel} with $I = \{0,\dots,k-1\}$, applied to \cref{thm:shamir}.
+\end{proof}
+
+\subsection{Is it ``as hard as'' one instance over \texorpdfstring{$\GF{2^{256}}$}{GF(2\^{}256)}?}
+
+Shamir sharing is information-theoretically secure, so ``hardness'' here isn't
+a computational notion. The right comparison is the secrecy guarantee:
+
+\begin{itemize}[nosep]
+  \item \Cref{thm:shamir} with $\F = \GF{2^{256}}$: any $t-1$ shares of a
+        single big-field instance are independent of the 32-byte secret.
+  \item \Cref{cor:bytewise} with $\F = \GF{2^8}$ and $k=32$ (or $k = 96$,
+        the size of \texttt{keyshare}'s key material): any $t-1$ shares of
+        the byte-wise scheme are independent of the 32- (or 96-) byte secret.
+\end{itemize}
+
+Both guarantees are perfect secrecy, so neither scheme leaks anything, and the
+byte-wise scheme gives up nothing in secrecy. Shares are the same size in both.
+The real differences are elsewhere:
+\begin{enumerate}[nosep]
+  \item \emph{Number of parties.} Evaluation points must be distinct and
+        non-zero, so $\GF{2^8}$ allows at most $255$ shares.
+  \item \emph{Implementation simplicity.} Arithmetic in $\GF{2^8}$ is cheap
+        and easy to make constant-time.
+\end{enumerate}
+\Cref{thm:parallel} is more general than needed: the instances may even use
+different fields, different thresholds or different points.
+
+\section{What Part I does and doesn't cover}\label{sec:trust1}
+
+\paragraph{Verified in Lean.} Everything stated as a theorem above, except
+\cref{lem:dist}, is checked by Lean from the definitions in
+\cref{sec:model}. That covers all fields, all thresholds, all coalition sizes
+$\le t-1$ and all secret lengths.
+
+\paragraph{Not covered by Lean} (for the Go implementation of format~1).
+\begin{itemize}[nosep]
+  \item \emph{The Go code itself.} The proofs are about the mathematical
+        scheme. The link to the implementation comes from tests:
+        \texttt{TestShamirPerfectSecrecyT2Exhaustive} and
+        \texttt{\dots T3Exhaustive} check the bijection property of
+        \cref{thm:shamir} for the actual Go code over all of $\GF{2^8}$
+        ($t=2$) and for several secrets and point pairs ($t=3$).
+  \item \emph{That \texttt{0x11d} defines a field.} The Lean theorems assume
+        a field. That $X^8+X^4+X^3+X^2+1$ is irreducible over $\GF{2}$ is
+        standard (it is the Reed--Solomon polynomial used in QR codes).
+        \texttt{TestGFFieldAxiomsExhaustive} checks commutativity,
+        associativity, distributivity and the absence of zero divisors over
+        all $2^{24}$ triples, and \texttt{TestGFInvExhaustive} checks that
+        every non-zero element has an inverse.
+  \item \emph{Randomness quality.} The model assumes uniform coefficients. The
+        code reads them from Go's \texttt{crypto/rand}.
+  \item \emph{The rest of the system.} Perfect secrecy covers the key shares
+        only. Confidentiality and integrity of the file rest on AES-256-CTR
+        and HMAC-SHA512, which are computational assumptions outside this
+        proof.
+\end{itemize}
+
+
+\part{Format 2: the Rust \texttt{keyshare}}
+
+Format~2 changes three things. The shared key material is 32 bytes, from
+which the AES and HMAC keys are derived. Every page (the ciphertext and each
+share) is printed as lines of 20 bytes, each with its own 20-bit checksum,
+grouped into blocks protected by a Reed--Solomon code. And with more than
+$T$ Shamir shares, corrupted shares are found and corrected with
+Berlekamp--Welch decoding. The proofs are in \texttt{proofs/V2}. They are
+again over an arbitrary field, and they reuse the Part~I definitions
+(\lean{horner}, \lean{shareAt}, \lean{PerfectlySecret},
+\lean{parallel\_perfect}).
+
+Throughout, a polynomial is a list of coefficients $a = (a_0,\dots,a_{\ell-1})$,
+lowest degree first, standing for $a(z) = \sum_i a_i z^i$ (computed by Horner's
+rule, \lean{horner}). A list of length at most $k$ is a polynomial of degree
+less than $k$.
+
+\section{Polynomials over a field}\label{sec:poly}
+
+\begin{lemma}[Synthetic division; \lean{quot}, \lean{horner\_quot}]\label{lem:quot}
+For every $a\in\F$ and every coefficient list $g$ there is a list $q$ of length
+$|g|-1$ with
+\[
+  g(z) = (z-a)\,q(z) + g(a) \qquad\text{for all } z.
+\]
+\end{lemma}
+
+\begin{proof}
+For $g = (c, d, \ldots)$, take $q = \bigl(g'(a)\bigr) \mathbin{::} q'$, where
+$g' = (d, \ldots)$ is the tail of $g$ and $q'$ is the quotient for $g'$; for
+$|g|\le 1$, $q$ is empty. Then $g(z) = c + z\,g'(z)$, and by induction
+$g'(z) = (z-a)\,q'(z) + g'(a)$. Expanding both sides gives
+$c + z\,g'(a) + z(z-a)\,q'(z)$, and $g(a) = c + a\,g'(a)$.
+\end{proof}
+
+\begin{theorem}[\lean{eval\_zero\_of\_roots}]\label{thm:roots}
+If $|g| \le k$ and $g$ vanishes at $k$ distinct points, then $g(z) = 0$ for
+every $z$.
+\end{theorem}
+
+\begin{proof}
+Induction on the points. With no points, $g$ is the empty list, whose value is
+$0$. Otherwise let $a$ be the first point. By \cref{lem:quot} and $g(a) = 0$,
+$g(z) = (z-a)\,q(z)$ with $|q| \le k-1$. At each remaining point $x$ we have
+$x \ne a$, so $(x-a)\,q(x) = 0$ forces $q(x) = 0$: in a field, multiplying by
+$(x-a)^{-1}$ cancels the factor. By induction $q \equiv 0$, hence $g\equiv 0$.
+\end{proof}
+
+\begin{corollary}[\lean{poly\_eq\_of\_agree}]\label{cor:agree}
+If $|f|, |g| \le k$ and $f$ and $g$ agree at $k$ distinct points, then
+$f(z) = g(z)$ for every $z$.
+\end{corollary}
+
+\begin{proof}
+Apply \cref{thm:roots} to the coefficient-wise difference $f - g$
+(\lean{psub}), which has length at most $k$.
+\end{proof}
+
+\paragraph{The Lagrange formula.} For pairs $(x_1,y_1),\dots,(x_n,y_n)$ with
+distinct $x_j$, let
+\[
+  L(z) \;=\; \sum_{j=1}^{n} y_j \cdot \prod_{m\ne j}(z - x_m) \cdot
+    \Bigl(\prod_{m\ne j}(x_j - x_m)\Bigr)^{-1}
+\]
+(\lean{lagrange}). This is exactly what \texttt{keyshare\_core::poly::lagrange\_at}
+and \texttt{dot} compute: for each $j$, a numerator and a denominator product,
+then one inversion.
+
+\begin{theorem}[\lean{lagrange\_correct}]\label{thm:lagrange}
+Let the $x_j$ be distinct, and let $f$ satisfy $|f| \le n$ and $f(x_j) = y_j$
+for every $j$. Then $L(z) = f(z)$ for every $z$.
+\end{theorem}
+
+\begin{proof}
+Three steps.
+\begin{enumerate}[nosep]
+\item $L$ is a polynomial of degree $<n$ (\lean{termsPoly},
+  \lean{length\_termsPoly}). Each term is a constant times a product of $n-1$
+  linear factors. Multiplying a list by $(z - y)$ (\lean{mulSub}) lengthens it
+  by one, so each term has at most $n$ coefficients, and so does their sum.
+\item $L(x_i) = y_i$ (\lean{terms\_at\_point}). For $j\ne i$, the product
+  $\prod_{m\ne j}(x_i - x_m)$ contains the factor $x_i - x_i = 0$. For $j = i$,
+  the term is $y_i\cdot P\cdot P^{-1}$ with $P = \prod_{m\ne i}(x_i - x_m)$,
+  which is non-zero because the points are distinct and a field has no zero
+  divisors.
+\item By \cref{cor:agree}, $L$ and $f$ are equal everywhere, since both have
+  degree $< n$ and agree at the $n$ points. \qedhere
+\end{enumerate}
+\end{proof}
+
+The Lean definition walks the points with two lists, those already passed
+(\texttt{pre}) and those remaining (\texttt{post}), instead of indices. The
+``other points'' for the head of \texttt{post} are then
+\texttt{pre ++ (tail of post)}, which keeps the bookkeeping in step~2 simple.
+
+\section{Error correction}\label{sec:rs}
+
+\paragraph{The code.} Take one byte column of one block of a printed page.
+It has $k$ data values $v_0,\dots,v_{k-1}$ at distinct points
+$d_0,\dots,d_{k-1}$ (the bytes $0,\dots,k-1$), and $P$ parity values at
+further distinct points $p_0,\dots,p_{P-1}$ (the bytes $k,\dots,k+P-1$).
+Parity value $j$ is the Lagrange formula through $(d_i, v_i)$, evaluated at
+$p_j$ (\lean{parity}). The \emph{codeword} (\lean{codeword}) is the list of all
+$k+P$ (point, value) pairs. This is a Reed--Solomon code in its original
+evaluation form, in systematic layout.
+
+\begin{theorem}[\lean{codeword\_is\_poly}]\label{thm:codeword}
+There is a polynomial $f$ of degree $<k$ whose values at the points are the
+whole codeword.
+\end{theorem}
+
+\begin{proof}
+Let $f$ be the polynomial form of the Lagrange formula through the data
+(degree $<k$ by step~1 of \cref{thm:lagrange}). It takes the data values at
+the data points by step~2, and the parity values at the parity points by the
+definition of parity.
+\end{proof}
+
+\begin{theorem}[Erasure decoding; \lean{erasure\_decode}]\label{thm:erasure}
+Let \emph{good} be any list of pairs from the codeword, with distinct points,
+at least $k$ of them. Then the Lagrange formula through \emph{good} takes the
+value $v_i$ at $d_i$, for every $i$.
+\end{theorem}
+
+\begin{proof}
+By \cref{thm:codeword} every pair in \emph{good} lies on $f$, and $|f|\le
+k\le|\mathit{good}|$. So by \cref{thm:lagrange} the formula equals $f$, and
+$f(d_i) = v_i$.
+\end{proof}
+
+This is what the printed format relies on. A line whose 20-bit checksum
+matches is taken as correct, so the decoder knows which lines are missing and
+interpolates through the first $k$ correct lines of each block. Missing lines
+are \emph{erasures}: their positions are known, so no search for errors is
+needed.
+
+\paragraph{Unique decoding.} If a wrong line passes its checksum by chance
+(probability about $2^{-20}$ per damaged line), the block holds an error at
+an unknown position. With more than $k$ correct-looking lines, the program
+then runs Berlekamp--Welch decoding. For received pairs
+$(x_1,y_1),\dots,(x_n,y_n)$ with distinct points, write
+$\mathrm{dis}(f) = \#\{j : f(x_j)\ne y_j\}$ (\lean{disagreements}).
+
+\begin{theorem}[\lean{unique\_decoding}]\label{thm:unique}
+If $|f|, |g|\le k$, $\mathrm{dis}(f)\le e$, $\mathrm{dis}(g)\le e$ and
+$2e + k \le n$, then $f(z) = g(z)$ for every $z$.
+\end{theorem}
+
+\begin{proof}
+At most $e$ points are wrong for $f$ and at most $e$ for $g$, so at least
+$n - 2e \ge k$ points are right for both (\lean{count\_both}). There $f$ and
+$g$ both equal the received value, so they agree at $\ge k$ distinct points,
+and \cref{cor:agree} applies.
+\end{proof}
+
+\begin{corollary}[\lean{berlekamp\_welch\_output\_correct}]\label{cor:bw}
+Let $e = \lfloor (n-k)/2\rfloor$. Suppose the original polynomial $c$
+($|c|\le k$) has $\mathrm{dis}(c)\le e$. Then every $f$ with $|f|\le k$ and
+$\mathrm{dis}(f)\le e$ equals $c$.
+\end{corollary}
+
+\texttt{keyshare\_core::poly::berlekamp\_welch} returns a polynomial only after
+checking exactly these two conditions: $k$ coefficients, and at most $e$
+disagreements. So by \cref{cor:bw}, \emph{whatever it returns is the original,
+whenever the original has at most $e$ errors}, however the linear algebra
+found it. What is not proved is the converse: that it always finds an answer
+when there are at most $e$ errors. That is tested
+(\texttt{berlekamp\_welch\_corrects\_up\_to\_half\_the\_redundancy}), and if
+it ever failed, the program would report the block as unrecoverable rather
+than return wrong data.
+
+\section{Sharing}\label{sec:sharing}
+
+\paragraph{Shamir.} The arithmetic is the one from Part~I, now applied to 32
+bytes of key material.
+
+\begin{corollary}[\lean{shamir\_key\_perfect}]
+Any $t-1$ Shamir shares (at non-zero points) of the 32-byte key material
+reveal nothing about it.
+\end{corollary}
+
+\begin{proof}
+\Cref{cor:bytewise} with $k = 32$.
+\end{proof}
+
+\begin{theorem}[\lean{shamir\_recover}]\label{thm:recover}
+Let a secret $s$ be shared with coefficients $c$, $|c| = t-1$. For any $t$ or
+more shares at distinct points, the Lagrange formula through them, evaluated
+at $0$, is $s$.
+\end{theorem}
+
+\begin{proof}
+The shares are the values of $f_{s,c}$, the coefficient list $(s, c_1, \ldots,
+c_{t-1})$ of length $t$. By \cref{thm:lagrange} the formula equals $f_{s,c}$,
+and $f_{s,c}(0) = s$.
+\end{proof}
+
+\texttt{keyshare\_core::shamir::recover} computes exactly this, with
+\texttt{lagrange\_at(xs, 0)} and \texttt{dot}.
+
+\begin{theorem}[\lean{shamir\_robust\_recover}]
+Suppose $n$ shares (distinct points) are received, at most
+$\lfloor (n-t)/2\rfloor$ of them corrupted. Any $f$ with $|f|\le t$ and at
+most $\lfloor (n-t)/2\rfloor$ disagreements has $f(0) = s$.
+\end{theorem}
+
+\begin{proof}
+\Cref{cor:bw} with $c = f_{s,c}$ and $k = t$, then evaluate at $0$.
+\end{proof}
+
+So when \texttt{decrypt} gets more than $T$ shares and some disagree, the
+key it recovers with Berlekamp--Welch is right as long as at most
+$\lfloor(n-T)/2\rfloor$ shares are bad. The shares it names as corrupted
+are the ones the recovered polynomials disagree with.
+
+\paragraph{XOR.} With $N$ shares, the first $N-1$ are uniformly random
+elements $r_1,\dots,r_{N-1}$, and the last is $s - \sum_j r_j$
+(\lean{xorShares}). In $\GF{2^8}$ both addition and subtraction are XOR, so this
+is \texttt{keyshare\_core::xor::last\_share}.
+
+\begin{theorem}[\lean{xor\_recover}]
+The $N$ shares sum (XOR) to $s$.
+\end{theorem}
+
+\begin{proof}
+$\sum_j r_j + (s - \sum_j r_j) = s$.
+\end{proof}
+
+\begin{theorem}[\lean{xor\_perfect}]\label{thm:xor}
+A coalition that is missing any one of the $N$ shares learns nothing about
+$s$: XOR sharing, with randomness $(r_1,\dots,r_{N-1})$ uniform in
+$\F^{N-1}$, is perfectly secret for that coalition's view.
+\end{theorem}
+
+\begin{proof}
+Fix $s, s'$ and let share $i$ be missing.
+If it is the last share, the coalition sees only random shares, which don't
+depend on the secret, so $\sigma = \mathrm{id}$ works.
+If it is a random share $r_i$, let $\sigma$ add $s'-s$ to $r_i$ and leave the
+other $r_j$ alone (\lean{addAt}); its inverse adds $s - s'$. The shares the
+coalition holds are unchanged: the other random shares by construction, and
+the last because
+$s' - \bigl(\sum_j r_j + (s'-s)\bigr) = s - \sum_j r_j$.
+\end{proof}
+
+\begin{corollary}[\lean{xor\_key\_perfect}]
+XOR sharing of the 32-byte key material, byte by byte, is perfectly secret
+against any coalition missing a share.
+\end{corollary}
+
+\begin{proof}
+\Cref{thm:parallel} applied to \cref{thm:xor}, with 32 coordinates.
+\end{proof}
+
+\part{From the mathematics to the code}
+
+\section{The code these theorems describe}\label{sec:code}
+
+All of format~2's arithmetic lives in one crate, \texttt{keyshare-core}
+(\texttt{core/} in the repository), which has no dependencies; the main
+crate calls it. Each function has a counterpart in Part~II:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Rust (\texttt{keyshare\_core::}) & Lean counterpart & Theorems \\
+\midrule
+\texttt{gf::mul}, \texttt{gf::inv} & field operations of $\GF{2^8}$ & (instance needed; see below) \\
+\texttt{poly::eval} & \lean{horner} & \\
+\texttt{poly::lagrange\_at}, \texttt{dot} & \lean{lagrange} & \ref{thm:lagrange}, \ref{thm:erasure} \\
+\texttt{poly::berlekamp\_welch} & checked output & \ref{cor:bw} \\
+\texttt{shamir::share\_at} & \lean{shareAt} & \ref{cor:bytewise}, \lean{shamir\_key\_perfect} \\
+\texttt{shamir::recover} & Lagrange at 0 & \ref{thm:recover} \\
+\texttt{xor::last\_share}, \texttt{combine} & \lean{xorShares}, sum & \lean{xor\_recover}, \ref{thm:xor} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Today this correspondence is established by reading the code and by tests.
+The Rust tests check the field axioms of \texttt{gf::mul} exhaustively, and
+they check the perfect-secrecy bijection itself on the real code: for $t=2$
+over all of $\GF{2^8}$, and for XOR with $N=2$. An independent decoder
+written from the one-page format description also recovers the files the
+program writes.
+
+\paragraph{Proofs about the code, through Aeneas.} The next step is to make
+the correspondence a theorem. Charon extracts \texttt{keyshare-core} from the
+Rust compiler into Aeneas's intermediate language, LLBC. Aeneas then
+translates it into pure Lean functions in an error monad: a panic or an
+integer overflow becomes a failure, and loops become recursive functions. The
+crate is written in the subset Aeneas handles (plain loops and indexing; no
+closures, iterator chains, \texttt{?}, trait objects or hash maps), and
+\texttt{proofs/aeneas} is set up with the pinned Aeneas version and an
+extraction script. The planned theorems, in order:
+\begin{enumerate}[nosep]
+\item \texttt{gf.mul} and \texttt{gf.inv} never fail and implement
+  multiplication and inversion modulo \texttt{0x11d}. With that, bytes with
+  these operations form a \lean{Lean.Grind.Field}, so all of Part~II applies
+  to bytes.
+\item \texttt{poly.eval} is \lean{horner}, and \texttt{dot} is the dot product.
+\item \texttt{poly.lagrange\_at} computes the Lagrange basis values, so
+  \texttt{interpolate\_at} is \lean{lagrange}.
+\item \texttt{shamir.share\_at} is \lean{shareAt} byte by byte, and
+  \texttt{shamir.recover} returns the secret from any $t$ shares.
+\item \texttt{xor.last\_share} and \texttt{xor.combine} match \lean{xorShares}
+  and its sum.
+\item The output of \texttt{poly.berlekamp\_welch} satisfies the hypotheses
+  of \cref{cor:bw}.
+\end{enumerate}
+These aren't done yet: the extraction needs a Rust nightly toolchain and
+Mathlib, so it has to run on a machine with normal network access.
+
+\section{What is trusted}\label{sec:trust2}
+
+\paragraph{Checked by Lean.} Every theorem in Parts~I and~II, with only the
+standard axioms. Lean's kernel checks each proof independently of the tactics
+that produced it.
+
+\paragraph{The Aeneas translation.} Aeneas's foundations are partly proved
+\cite{ho-icfp24}. On paper, LLBC is shown to be a correct view of a
+traditional low-level pointer model, and Aeneas's symbolic execution is shown
+to be a sound borrow-checker for it. The step from LLBC to Lean is not
+proved; that paper leaves its correctness to future work. Charon (and through
+it the Rust compiler's front end), the Aeneas implementation and its Lean
+models of \texttt{u8}, \texttt{usize} and \texttt{Vec} are trusted. So
+theorems about the extracted code are theorems about Aeneas's model of it.
+Aeneas is used at scale, including for Microsoft's SymCrypt and Signal's
+libsignal, and the extracted functions can also be run on the Rust tests'
+vectors as a cross-check.
+
+\paragraph{Compared with Verus.} Verus \cite{verus} checks annotated Rust
+source directly, and the same file is compiled with the proofs erased, so no
+translated model exists. Its formal results are about its type system (the
+ghost-code discipline). The encoding of executable Rust into SMT queries is
+not proved, and the SMT solver, which produces no checkable proof, is
+trusted. Aeneas was chosen here because the Part~I and~II theorems are in Lean
+and can be reused directly, and because Lean's kernel checks every proof.
+
+\paragraph{Not covered at all.}
+\begin{itemize}[nosep]
+\item AES-256, SHA-512 and HMAC-SHA-512 (from the RustCrypto crates), and the
+  file's authenticity, which rests on HMAC's security, a computational
+  assumption.
+\item The quality of the randomness (read from \texttt{/dev/urandom}).
+\item The page format: parsing, the 20-bit line checksums (a damaged line
+  passes with probability about $2^{-20}$, which \cref{cor:bw} and the MAC
+  cover), I/O and the command line.
+\item That \texttt{0x11d} defines a field (standard; checked exhaustively by
+  the tests), and that the line positions $0,\dots,k+P-1$ are distinct field
+  elements (immediate, since $k+P\le255$).
+\item \Cref{lem:dist}, the bridge from bijections to probabilities.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{ho-icfp22} S.~Ho and J.~Protzenko. \emph{Aeneas: Rust verification
+  by functional translation.} ICFP 2022.
+\bibitem{ho-icfp24} S.~Ho, A.~Fromherz and J.~Protzenko. \emph{Sound
+  borrow-checking for Rust via symbolic semantics.} ICFP 2024.
+  arXiv:2404.02680.
+\bibitem{verus} A.~Lattuada et al. \emph{Verus: Verifying Rust programs using
+  linear ghost types.} OOPSLA 2023.
+\end{thebibliography}
+
+\appendix
+\section{The Lean statements}
+
+\subsection{Part I (\texttt{proofs/V1/Keyshare.lean})}
+
+\begin{Verbatim}
+def PerfectlySecret {S R V : Type} (view : S → R → V) : Prop :=
+  ∀ s s' : S, ∃ σ τ : R → R,
+    (∀ r, τ (σ r) = r) ∧ (∀ r, σ (τ r) = r) ∧
+    ∀ r, view s r = view s' (σ r)
+
+def horner : List F → F → F
+  | [], _ => 0
+  | a :: as, x => a + x * horner as x
+
+def shareAt (s : F) (c : List F) (x : F) : F := s + x * horner c x
+def view (xs : List F) (s : F) (c : List F) : List F := xs.map (shareAt s c)
+
+abbrev Coeffs (F : Type) (m : Nat) := {c : List F // c.length = m}
+\end{Verbatim}
+
+\begin{Verbatim}
+theorem parallel_perfect {ι S R V : Type} (view : S → R → V)
+    (h : PerfectlySecret view) :
+    PerfectlySecret
+      (fun (s : ι → S) (r : ι → R) => fun i => view (s i) (r i))
+
+theorem exists_shift (xs : List F) (hx : ∀ x ∈ xs, x ≠ 0) (m : Nat)
+    (hm : xs.length ≤ m) (δ : F) :
+    ∃ d : List F, d.length = m ∧ ∀ x ∈ xs, x * horner d x = δ
+
+theorem shamir_perfect (m : Nat) (xs : List F) (hx : ∀ x ∈ xs, x ≠ 0)
+    (hm : xs.length ≤ m) :
+    PerfectlySecret (fun (s : F) (c : Coeffs F m) => view xs s c.1)
+
+theorem bytewise_shamir_perfect (k m : Nat) (xs : List F)
+    (hx : ∀ x ∈ xs, x ≠ 0) (hm : xs.length ≤ m) :
+    PerfectlySecret (fun (s : Fin k → F) (c : Fin k → Coeffs F m) =>
+      fun i => view xs (s i) (c i).1)
+\end{Verbatim}
+
+
+\subsection{Part II (\texttt{proofs/V2})}
+
+\begin{Verbatim}
+def lagrange (pts : List (F × F)) (z : F) : F := terms [] pts z
+-- terms: Σ_j y_j * ∏_{m≠j} (z - x_m) * (∏_{m≠j} (x_j - x_m))⁻¹
+
+def disagreements (f : List F) (pts : List (F × F)) : Nat :=
+  (pts.filter (fun p => horner f p.1 != p.2)).length
+
+def xorShares (s : F) (r : List F) : List F := r ++ [s - r.sum]
+\end{Verbatim}
+
+\begin{Verbatim}
+theorem eval_zero_of_roots : ∀ (xs g : List F), xs.Nodup →
+    g.length ≤ xs.length → (∀ x ∈ xs, horner g x = 0) →
+    ∀ z, horner g z = 0
+
+theorem lagrange_correct (pts : List (F × F)) (f : List F)
+    (hnd : (pts.map Prod.fst).Nodup) (hlen : f.length ≤ pts.length)
+    (hpts : ∀ p ∈ pts, horner f p.1 = p.2) :
+    ∀ z, lagrange pts z = horner f z
+
+theorem erasure_decode (dpts data ppts : List F) (good : List (F × F))
+    (hlen : dpts.length = data.length) (hnd : dpts.Nodup)
+    (hgood : ∀ p ∈ good, p ∈ codeword dpts data ppts)
+    (hgnd : (good.map Prod.fst).Nodup) (hk : dpts.length ≤ good.length) :
+    ∀ p ∈ dpts.zip data, lagrange good p.1 = p.2
+
+theorem unique_decoding (pts : List (F × F)) (f g : List F) (k e : Nat)
+    (hnd : (pts.map Prod.fst).Nodup) (hf : f.length ≤ k)
+    (hg : g.length ≤ k) (hdf : disagreements f pts ≤ e)
+    (hdg : disagreements g pts ≤ e) (hn : 2 * e + k ≤ pts.length) :
+    ∀ z, horner f z = horner g z
+
+theorem shamir_recover (s : F) (c : List F) (xs : List F)
+    (hnd : xs.Nodup) (ht : c.length + 1 ≤ xs.length) :
+    lagrange (xs.map (fun x => (x, shareAt s c x))) 0 = s
+
+theorem shamir_robust_recover (s : F) (c : List F) (t : Nat)
+    (hc : c.length + 1 ≤ t) (pts : List (F × F))
+    (hnd : (pts.map Prod.fst).Nodup) (ht : t ≤ pts.length)
+    (hbad : disagreements (s :: c) pts ≤ (pts.length - t) / 2)
+    (f : List F) (hf : f.length ≤ t)
+    (hdf : disagreements f pts ≤ (pts.length - t) / 2) :
+    horner f 0 = s
+
+theorem xor_recover (s : F) (r : List F) : (xorShares s r).sum = s
+
+theorem xor_perfect (n : Nat) (cs : List Nat) (i : Nat)
+    (hi : i ≤ n) (hmiss : i ∉ cs) :
+    PerfectlySecret (fun (s : F) (r : XorRand F n) => xorView cs s r.1)
+\end{Verbatim}
+
+\noindent
+To check the proofs: install Lean~4.28 (\texttt{elan} reads
+\texttt{proofs/lean-toolchain}) and run \texttt{lake build} in
+\texttt{proofs/}. To list the axioms of a theorem, run
+\texttt{lake env lean} on a file containing, for example:
+\begin{Verbatim}
+import V2
+#print axioms KeyshareV2.erasure_decode
+\end{Verbatim}
+
+\end{document}
