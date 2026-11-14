@@ -1,1 +1,4 @@
 /target
+# Generated in a sandbox without crates.io; create the real one with `cargo build`
+# and remove this line to commit it.
+/Cargo.lock
