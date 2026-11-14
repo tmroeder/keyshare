@@ -11,7 +11,27 @@ keyshare decrypt --out secret.txt vault.ciphertext.txt vault.share1.txt vault.sh
 keyshare type share4.txt        # type in a printed share, line by line
 keyshare check FILE...          # report damage
 keyshare repair DAMAGED CLEAN   # write a repaired copy
+keyshare print --out pages.html vault.ciphertext.txt vault.share*.txt
+keyshare spec                   # the one-page format description
 ```
+
+## Printing and handing out
+
+`keyshare print` (or `encrypt --print`) writes one HTML file to print from any
+browser. The ciphertext and every share each start on a new sheet with:
+
+* a "Held by / Date" line;
+* what's needed to decrypt;
+* how to use the program;
+* the one-page format description ([SPEC.txt](SPEC.txt)) on the next sheet.
+
+So every holder has everything needed to recover the file, even if this
+program is gone. The HTML holds every share, so delete it after printing.
+
+The format description assumes only AES-256, SHA-512 and HMAC-SHA-512. As
+a check that it's enough, `tests/spec_decoder.py` is a separate decoder
+written from that page alone. The tests run it on damaged files made by
+this program.
 
 Without `--threshold`, all shares are needed (XOR sharing). Outputs are
 created with mode 0600 and are never overwritten without `--force`.

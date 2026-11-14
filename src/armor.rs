@@ -37,6 +37,10 @@ use crate::poly::{berlekamp_welch, dot, eval, lagrange_at};
 use std::collections::HashMap;
 use zeroize::Zeroizing;
 
+/// How to read the characters.
+pub const CHARACTERS: &str =
+    "Characters are 0-9 and A-Z without I, L, O, U; case and spaces don't matter.";
+
 /// Bytes per line.
 pub const LINE_BYTES: usize = 20;
 /// Default parity overhead, in percent of the data lines.
@@ -316,6 +320,43 @@ impl Header {
     }
 }
 
+impl Header {
+    /// What is needed to decrypt, as a sentence.
+    pub fn requirement(&self) -> String {
+        let id = format_id(&self.id);
+        match self.kind {
+            Kind::Ciphertext => {
+                format!("To decrypt it you need these pages and the shares with file id {id}.")
+            }
+            Kind::Share { n, t, .. } if t == n => {
+                format!(
+                    "To decrypt the file you need the ciphertext pages and all {n} shares with file id {id}."
+                )
+            }
+            Kind::Share { n, t, .. } => {
+                format!(
+                    "To decrypt the file you need the ciphertext pages and any {t} of the {n} shares with file id {id}."
+                )
+            }
+        }
+    }
+
+    /// The instructions printed above the lines (as `#` comments in files).
+    pub fn instructions(&self) -> Vec<String> {
+        vec![
+            format!("{}.", self.description()),
+            format!("File id {}. {} lines.", format_id(&self.id), self.total_lines()),
+            "Held by: ________________________________   Date: ______________".to_string(),
+            self.requirement(),
+            format!("Program: {}", crate::spec::PROJECT_URL),
+            "  keyshare decrypt --out FILE CIPHERTEXT SHARE...".to_string(),
+            "  keyshare type OUTPUT   (type a printed page back in; unreadable lines can be skipped)".to_string(),
+            CHARACTERS.to_string(),
+            "Without the program: see \"KEYSHARE-2: how to recover the file\" (keyshare spec).".to_string(),
+        ]
+    }
+}
+
 /// Splits a typed or scanned line into (optional line number, the 36 base32
 /// characters of data and checksum). Spaces, hyphens and a ':' or '.' after the
 /// number are ignored.
@@ -573,14 +614,11 @@ impl Collector {
 pub fn encode(header: &Header, payload: &[u8]) -> String {
     assert_eq!(payload.len(), header.bytes);
     let mut s = String::new();
-    s.push_str(&format!("# {}.\n", header.description()));
-    s.push_str(&format!(
-        "# File id {}. Lines {}.\n",
-        format_id(&header.id),
-        header.total_lines()
-    ));
-    s.push_str("# Characters are 0-9 and A-Z without I, L, O, U; case and spaces don't matter.\n");
-    s.push_str("# To type this in: keyshare type OUTPUT-FILE (unreadable lines can be skipped).\n");
+    for line in header.instructions() {
+        s.push_str("# ");
+        s.push_str(&line);
+        s.push('\n');
+    }
     s.push('\n');
     s.push_str(&header.render());
     s.push('\n');

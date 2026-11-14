@@ -1,0 +1,47 @@
+KEYSHARE-2: HOW TO RECOVER THE FILE WITHOUT THE PROGRAM
+
+Notation. Bytes are numbered from 0; a||b is concatenation; "..." is ASCII text and \0
+is a zero byte. u32(n) is n as 4 bytes, big-endian. H = SHA-512. HMAC(k, m) = HMAC-SHA-512
+with key k. "The first 20 bits" of a hash are read most significant bit first.
+
+1. Characters. Each character is 5 bits, its position in 0123456789ABCDEFGHJKMNPQRSTVWXYZ
+   (read O as 0, and I and L as 1; ignore case, spaces and hyphens). Bits are packed into
+   bytes most significant bit first: 32 characters are 20 bytes, 8 characters are 5 bytes.
+
+2. Lines. A page has a header line (printed at the top and the bottom) and numbered lines.
+   ID= is 8 characters: 5 bytes, called id. Numbered line i (i = 1, 2, ...) has 32
+   characters of data d (20 bytes) and 4 check characters (20 bits). Use a line only if the
+   check equals the first 20 bits of H("keyshare v2 line\0" || id || g || u32(i-1) || d),
+   where g is "C"||\0 on ciphertext pages and "S"||x on share X=x.
+
+3. Field. GF(2^8): a byte is a polynomial over GF(2) (bit 7 is x^7), modulo
+   x^8+x^4+x^3+x^2+1. Addition and subtraction are XOR. A polynomial f of degree < k is
+   determined by its values at k distinct points x_j:
+     f(x) = SUM_j f(x_j) * PRODUCT_{m != j} (x - x_m) / (x_j - x_m).
+
+4. Error correction. Let BYTES=B and LINES=K+P. There are D = ceil(B/20) data lines. The
+   numbered lines form blocks: block b (from 0) has k = min(K, D - b*K) data lines followed
+   by P parity lines. Number the lines of a block p = 0, 1, ..., k+P-1. For each byte
+   position c (0..19) there is a polynomial f_c of degree < k such that byte c of line p is
+   f_c(p), taking p as a byte. So any k good lines of a block give every f_c, and the data
+   lines are f_c(0), ..., f_c(k-1). The page's payload is the data lines in order, cut to B
+   bytes.
+
+5. Key. A share's payload is 0||s (where all N shares are needed) or 1||x||s (where any T
+   shares are enough); s is 32 bytes. The 32-byte key material M is
+     all needed:  M = s_1 XOR s_2 XOR ... XOR s_N,
+     any T:       M[i] = SUM_j s_j[i] * PRODUCT_{m != j} x_m / (x_j - x_m)
+   over T shares with distinct numbers x_j (this is f(0) from section 3, per byte i).
+
+6. Decryption. The ciphertext payload is "KSC2" || id || V || C || t, where V is 16 bytes
+   and t is the last 64 bytes. Let
+     E = the first 32 bytes of HMAC(M, "keyshare v2: AES-256-CTR key"),
+     A = HMAC(M, "keyshare v2: HMAC-SHA512 key").
+   The file is authentic only if t = HMAC(A, "keyshare v2: container\0" || everything before
+   t); otherwise a share or a line is wrong (try other shares or lines). Then plaintext
+   block j (16 bytes, j = 0, 1, ...) is C_j XOR AES-256-Encrypt(E, V + j mod 2^128), with V
+   and V + j as big-endian numbers; the last block may be short.
+
+The header's CHECK= is the first 20 bits of H("keyshare v2 header\0" || the header text
+before " CHECK=", in capitals with single spaces, as printed).
+Program and source code: https://github.com/tmroeder/keyshare

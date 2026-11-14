@@ -15,11 +15,12 @@ const USAGE: &str = "\
 keyshare: encrypt a file and split its key into printable shares.
 
 USAGE:
-  keyshare encrypt [--shares N] [--threshold T] [--parity PCT] [--force] INPUT PREFIX
+  keyshare encrypt [--shares N] [--threshold T] [--parity PCT] [--print] [--force] INPUT PREFIX
       Encrypts INPUT. Writes PREFIX.ciphertext.txt and PREFIX.share1.txt ...
       PREFIX.shareN.txt. With --threshold T (1 <= T <= N <= 255) any T shares
       decrypt; without it, all N are needed. --parity sets the extra
-      error-correction lines (default 14%, at least 2 per block).
+      error-correction lines (default 14%, at least 2 per block). --print also
+      writes PREFIX.print.html (see print).
 
   keyshare decrypt --out OUTPUT [--threshold T] [--legacy] [--force] CIPHERTEXT SHARE...
       Repairs damaged lines, finds corrupted shares when there are spare
@@ -37,6 +38,16 @@ USAGE:
 
   keyshare repair [--force] INPUT OUTPUT
       Writes a clean, fully repaired copy of a damaged file.
+
+  keyshare print --out PAGES.html [--force] FILE...
+      Writes one print-ready HTML file in which every share and the
+      ciphertext start on a new sheet, each followed by a one-page
+      description of the format. Print it from a browser and hand the sheets
+      out; it holds every share you give it, so delete it after printing.
+
+  keyshare spec
+      Prints the one-page description of the format, for recovering a file
+      without this program.
 
 Output files are created with mode 0600, and existing files are only
 overwritten with --force.
@@ -198,6 +209,11 @@ pub fn run(args: &[String], io: &mut Io) -> i32 {
         "type" => type_in(rest, io),
         "check" => check(rest, io),
         "repair" => repair(rest, io),
+        "print" => print_pages(rest, io),
+        "spec" => {
+            let _ = write!(io.stdout, "{}", crate::spec::TEXT);
+            return 0;
+        }
         "help" | "--help" | "-h" | "-help" => {
             let _ = write!(io.stdout, "{USAGE}");
             return 0;
@@ -217,7 +233,11 @@ pub fn run(args: &[String], io: &mut Io) -> i32 {
 
 /// `encrypt`, with the random source injectable for tests.
 pub fn encrypt(args: &[String], io: &mut Io, rng: &mut dyn Random) -> Result<i32> {
-    let a = parse_args(args, &["shares", "threshold", "parity"], &["force"])?;
+    let a = parse_args(
+        args,
+        &["shares", "threshold", "parity"],
+        &["force", "print"],
+    )?;
     let [input, prefix] = a.positional.as_slice() else {
         return Err(Error::Invalid(
             "usage: keyshare encrypt [options] INPUT PREFIX".into(),
@@ -243,9 +263,11 @@ pub fn encrypt(args: &[String], io: &mut Io, rng: &mut dyn Random) -> Result<i32
         return Err(Error::Invalid("--threshold can't exceed --shares".into()));
     }
     let ct_path = format!("{prefix}.ciphertext.txt");
+    let print_path = format!("{prefix}.print.html");
     let share_paths: Vec<String> = (1..=n).map(|i| format!("{prefix}.share{i}.txt")).collect();
     if !a.has("force") {
-        for p in std::iter::once(&ct_path).chain(&share_paths) {
+        let print = a.has("print").then_some(&print_path);
+        for p in std::iter::once(&ct_path).chain(&share_paths).chain(print) {
             if Path::new(p).exists() {
                 return Err(Error::Invalid(format!(
                     "{p} already exists (use --force to overwrite)"
@@ -270,6 +292,7 @@ pub fn encrypt(args: &[String], io: &mut Io, rng: &mut dyn Random) -> Result<i32
         a.has("force"),
     )?;
     let mut share_lines = 0;
+    let mut share_headers = Vec::new();
     for (i, (share, path)) in shares.iter().zip(&share_paths).enumerate() {
         let kind = Kind::Share {
             x: (i + 1) as u8,
@@ -280,6 +303,22 @@ pub fn encrypt(args: &[String], io: &mut Io, rng: &mut dyn Random) -> Result<i32
         share_lines = h.total_lines();
         let text = Zeroizing::new(armor::encode(&h, &share.bytes));
         write_file(path, text.as_bytes(), a.has("force"))?;
+        share_headers.push(h);
+    }
+    if a.has("print") {
+        let mut items: Vec<(&Header, &[u8])> = vec![(&ct_header, &sealed)];
+        items.extend(
+            share_headers
+                .iter()
+                .zip(&shares)
+                .map(|(h, s)| (h, &s.bytes[..])),
+        );
+        let doc = Zeroizing::new(crate::print::html(&items));
+        write_file(&print_path, doc.as_bytes(), a.has("force"))?;
+        writeln!(
+            io.stdout,
+            "Wrote {print_path}: it holds every share, so delete it after printing."
+        )?;
     }
     writeln!(
         io.stdout,
@@ -529,6 +568,64 @@ fn check(args: &[String], io: &mut Io) -> Result<i32> {
         }
     }
     Ok(code)
+}
+
+fn print_pages(args: &[String], io: &mut Io) -> Result<i32> {
+    let a = parse_args(args, &["out"], &["force"])?;
+    let Some(out) = a.flags.get("out") else {
+        return Err(Error::Invalid("print needs --out PAGES.html".into()));
+    };
+    if a.positional.is_empty() {
+        return Err(Error::Invalid(
+            "usage: keyshare print --out PAGES.html FILE...".into(),
+        ));
+    }
+    let mut decoded = Vec::new();
+    for p in &a.positional {
+        match load(p)? {
+            Loaded::Armored(d) => {
+                if let Some(m) = describe_report(p, &d.report) {
+                    writeln!(io.stderr, "{m}")?;
+                }
+                decoded.push(d);
+            }
+            Loaded::Go(_) => {
+                return Err(Error::Invalid(format!(
+                    "{p} is a Go-version file; decrypt and re-encrypt it first"
+                )));
+            }
+        }
+    }
+    if let Some(d) = decoded.iter().find(|d| d.header.id != decoded[0].header.id) {
+        writeln!(
+            io.stderr,
+            "warning: these files belong to different encryptions ({} and {})",
+            armor::format_id(&decoded[0].header.id),
+            armor::format_id(&d.header.id)
+        )?;
+    }
+    let items: Vec<(&Header, &[u8])> = decoded
+        .iter()
+        .map(|d| (&d.header, &d.payload[..]))
+        .collect();
+    let doc = Zeroizing::new(crate::print::html(&items));
+    write_file(out, doc.as_bytes(), a.has("force"))?;
+    let shares = decoded
+        .iter()
+        .filter(|d| matches!(d.header.kind, Kind::Share { .. }))
+        .count();
+    writeln!(
+        io.stdout,
+        "Wrote {out} ({} item(s), each followed by the format page).",
+        items.len()
+    )?;
+    if shares > 1 {
+        writeln!(
+            io.stdout,
+            "It holds {shares} shares; delete it after printing."
+        )?;
+    }
+    Ok(0)
 }
 
 fn repair(args: &[String], io: &mut Io) -> Result<i32> {

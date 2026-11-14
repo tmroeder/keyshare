@@ -1,0 +1,111 @@
+//! Print-ready HTML: every share and the ciphertext start on a new sheet, and
+//! each is followed by the one-page format description, so every holder has
+//! everything needed to recover the file. Plain HTML and CSS, no scripts;
+//! any browser can print it.
+
+use crate::armor::{self, Header, Kind};
+use crate::spec;
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+const STYLE: &str = "
+@page { margin: 16mm 15mm; }
+body { font-family: Georgia, 'Times New Roman', serif; font-size: 10.5pt; line-height: 1.32; color: #000; }
+.sheet { break-after: page; page-break-after: always; }
+.sheet:last-child { break-after: auto; page-break-after: auto; }
+h1 { font-size: 22pt; margin: 0 0 2pt; }
+.sub { font-size: 12pt; margin: 0 0 10pt; }
+.held { font-size: 12pt; margin: 14pt 0 16pt; }
+pre.lines { font-family: 'DejaVu Sans Mono', Menlo, Consolas, monospace; font-size: 11.5pt; line-height: 1.55;
+            border-top: 1px solid #000; border-bottom: 1px solid #000; padding: 8pt 0; margin: 0 0 12pt; }
+.how { font-size: 10.5pt; }
+.how code, .spec code { font-family: 'DejaVu Sans Mono', Menlo, Consolas, monospace; font-size: 9.5pt; }
+.spec { font-size: 10pt; line-height: 1.28; }
+.spec h2 { font-size: 14pt; margin: 0 0 6pt; }
+.spec ol { padding-left: 16pt; margin: 4pt 0; }
+.spec li { margin-bottom: 5pt; }
+.spec .d { margin: 3pt 0 3pt 14pt; }
+.spec p { margin: 4pt 0; }
+";
+
+/// One printable item: its header and the clean text of its lines.
+fn section(header: &Header, payload: &[u8]) -> String {
+    let text = armor::encode(header, payload);
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .collect();
+    let id = armor::format_id(&header.id);
+    let (title, sub) = match header.kind {
+        Kind::Ciphertext => (
+            "Ciphertext".to_string(),
+            format!("Encrypted file &middot; file id {id}"),
+        ),
+        Kind::Share { x, n, t } if t == n => (
+            format!("Share {x} of {n}"),
+            format!("All {n} shares are needed &middot; file id {id}"),
+        ),
+        Kind::Share { x, n, t } => (
+            format!("Share {x} of {n}"),
+            format!("Any {t} of the {n} shares decrypt the file &middot; file id {id}"),
+        ),
+    };
+    format!(
+        "<section class=\"sheet\">\n<h1>keyshare &mdash; {title}</h1>\n<p class=\"sub\">{sub}</p>\n\
+         <p class=\"held\">Held by: ________________________________________ &emsp; Date: __________________</p>\n\
+         <pre class=\"lines\">{}</pre>\n<div class=\"how\">\n<p>{}</p>\n\
+         <p>With the program ({}):<br><code>keyshare decrypt --out FILE CIPHERTEXT SHARE...</code><br>\
+         <code>keyshare type OUTPUT</code> &mdash; type a printed page back in, line by line; press Enter to skip an unreadable line.</p>\n\
+         <p>{}<br>Each line ends with a checksum, and the extra lines let damaged or unreadable lines be rebuilt. \
+         The next page describes the format, for recovering the file without the program.</p>\n</div>\n</section>\n\
+         <section class=\"sheet spec\">\n{}</section>\n",
+        esc(&lines.join("\n")),
+        esc(&header.requirement()),
+        esc(spec::PROJECT_URL),
+        esc(armor::CHARACTERS),
+        spec::HTML
+    )
+}
+
+/// Builds the print document for the given decoded files, in order.
+pub fn html(items: &[(&Header, &[u8])]) -> String {
+    let mut s = String::from(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>keyshare pages</title>\n<style>",
+    );
+    s.push_str(STYLE);
+    s.push_str("</style>\n</head>\n<body>\n");
+    for (h, p) in items {
+        s.push_str(&section(h, p));
+    }
+    s.push_str("</body>\n</html>\n");
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_sheet_per_item_plus_spec() {
+        let h1 = Header::new(Kind::Share { x: 1, n: 3, t: 2 }, [1; 5], 34, 14).unwrap();
+        let h2 = Header::new(Kind::Share { x: 2, n: 3, t: 2 }, [1; 5], 34, 14).unwrap();
+        let p = [7u8; 34];
+        let doc = html(&[(&h1, &p), (&h2, &p)]);
+        assert_eq!(doc.matches("<section class=\"sheet\">").count(), 2);
+        assert_eq!(doc.matches("<section class=\"sheet spec\">").count(), 2);
+        assert!(doc.contains("Share 2 of 3") && doc.contains("Any 2 of the 3 shares"));
+        // The lines on the page decode to the same payload.
+        let pre = doc
+            .split("<pre class=\"lines\">")
+            .nth(1)
+            .unwrap()
+            .split("</pre>")
+            .next()
+            .unwrap();
+        assert_eq!(&*armor::decode(pre).unwrap().payload, &p);
+    }
+}
