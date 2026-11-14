@@ -24,10 +24,10 @@ pre.lines { font-family: 'DejaVu Sans Mono', Menlo, Consolas, monospace; font-si
             border-top: 1px solid #000; border-bottom: 1px solid #000; padding: 8pt 0; margin: 0 0 12pt; }
 .how { font-size: 10.5pt; }
 .how code, .spec code { font-family: 'DejaVu Sans Mono', Menlo, Consolas, monospace; font-size: 9.5pt; }
-.spec { font-size: 10pt; line-height: 1.28; }
+.spec { font-size: 9.6pt; line-height: 1.24; }
 .spec h2 { font-size: 14pt; margin: 0 0 6pt; }
 .spec ol { padding-left: 16pt; margin: 4pt 0; }
-.spec li { margin-bottom: 5pt; }
+.spec li { margin-bottom: 4pt; }
 .spec .d { margin: 3pt 0 3pt 14pt; }
 .spec p { margin: 4pt 0; }
 .spec table.f { border-collapse: collapse; margin: 3pt 0 3pt 14pt; }

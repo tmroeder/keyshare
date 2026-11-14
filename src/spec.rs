@@ -44,9 +44,16 @@ significant bit first. ceil(y) rounds y up to a whole number.
 4. Error correction. The page has D = ceil(B/20) data lines in all. Block b (b = 0, 1, ...)
    is k = min(K, D - b*K) data lines followed by P parity lines. Number the lines of a block
    p = 0, 1, ..., k+P-1. For each byte position c (0 to 19) there is a polynomial f_c of
-   degree less than k such that byte c of line p is f_c(p), taking p as a byte. So any k
-   good lines of a block give every f_c (section 3), and the block's data lines are
-   f_c(0), ..., f_c(k-1). The payload is all data lines in order, cut to B bytes.
+   degree less than k such that byte c of line p is f_c(p), taking p as a byte. The
+   payload is all data lines in order, cut to B bytes.
+   To rebuild missing data lines, take any k good lines of the block, at positions
+   x_1, ..., x_k. For each c, section 3 with f(x_j) = byte c of line x_j gives f_c, and a
+   missing data line p is f_c(p). This is a Reed-Solomon code in its original evaluation
+   form (most libraries use the generator-polynomial form and can't decode it). The checks
+   mark the bad lines, so this interpolation is all the decoding needed. If a bad line
+   passes its check by chance (about 1 in a million), the file won't be authentic
+   (section 6): then interpolate from a different k good lines, or find the bad line with
+   Berlekamp-Welch decoding over all the good lines of the block.
 
 5. Key. A share's payload is 0||s when all N shares are needed, or 1||x||s when any T are
    enough, where s is 32 bytes. Number the shares you have j = 1, 2, ..., and call their
@@ -100,8 +107,13 @@ A polynomial <i>f</i> of degree less than <i>k</i> is determined by its values a
 <i>k</i> = min(<i>K</i>, <i>D</i> &minus; <i>bK</i>) data lines followed by <i>P</i> parity lines. Number the lines of a block
 <i>p</i> = 0, 1, &hellip;, <i>k</i>+<i>P</i>&minus;1. For each byte position <i>c</i> (0 to 19) there is a polynomial
 <i>f<sub>c</sub></i> of degree less than <i>k</i> such that byte <i>c</i> of line <i>p</i> is <i>f<sub>c</sub></i>(<i>p</i>), taking <i>p</i> as a byte.
-So any <i>k</i> good lines of a block give every <i>f<sub>c</sub></i> (section 3), and the block&rsquo;s data lines are
-<i>f<sub>c</sub></i>(0), &hellip;, <i>f<sub>c</sub></i>(<i>k</i>&minus;1). The payload is all data lines in order, cut to <i>B</i> bytes.</li>
+The payload is all data lines in order, cut to <i>B</i> bytes.<br>
+To rebuild missing data lines, take any <i>k</i> good lines of the block, at positions <i>x</i><sub>1</sub>, &hellip;, <i>x<sub>k</sub></i>.
+For each <i>c</i>, section 3 with <i>f</i>(<i>x<sub>j</sub></i>) = byte <i>c</i> of line <i>x<sub>j</sub></i> gives <i>f<sub>c</sub></i>, and a missing data line
+<i>p</i> is <i>f<sub>c</sub></i>(<i>p</i>). This is a Reed&ndash;Solomon code in its original evaluation form (most libraries use the
+generator-polynomial form and can&rsquo;t decode it). The checks mark the bad lines, so this interpolation is all the decoding needed.
+If a bad line passes its check by chance (about 1 in a million), the file won&rsquo;t be authentic (section 6): then interpolate from a
+different <i>k</i> good lines, or find the bad line with Berlekamp&ndash;Welch decoding over all the good lines of the block.</li>
 <li><b>Key.</b> A share&rsquo;s payload is 0&#8214;<i>s</i> when all <i>N</i> shares are needed, or 1&#8214;<i>x</i>&#8214;<i>s</i>
 when any <i>T</i> are enough, where <i>s</i> is 32 bytes. Number the shares you have <i>j</i> = 1, 2, &hellip;, and call their
 <i>s</i> and <i>x</i> values <i>s<sub>j</sub></i> and <i>x<sub>j</sub></i>. The 32-byte key material <i>M</i> is, for each byte <i>r</i> (0 to 31):
