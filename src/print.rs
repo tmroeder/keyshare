@@ -30,6 +30,9 @@ pre.lines { font-family: 'DejaVu Sans Mono', Menlo, Consolas, monospace; font-si
 .spec li { margin-bottom: 5pt; }
 .spec .d { margin: 3pt 0 3pt 14pt; }
 .spec p { margin: 4pt 0; }
+.spec table.f { border-collapse: collapse; margin: 3pt 0 3pt 14pt; }
+.spec table.f td { vertical-align: top; padding: 0 8pt 1pt 0; }
+.spec table.f td:first-child { white-space: nowrap; }
 ";
 
 /// One printable item: its header and the clean text of its lines.

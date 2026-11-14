@@ -92,5 +92,9 @@ fn spec_decoder_recovers_files() {
 #[test]
 fn spec_txt_is_current() {
     let file = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/SPEC.txt")).unwrap();
-    assert_eq!(file, keyshare::spec::TEXT, "regenerate SPEC.txt with `keyshare spec > SPEC.txt`");
+    assert_eq!(
+        file,
+        keyshare::spec::TEXT,
+        "regenerate SPEC.txt with `keyshare spec > SPEC.txt`"
+    );
 }

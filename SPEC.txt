@@ -1,47 +1,59 @@
 KEYSHARE-2: HOW TO RECOVER THE FILE WITHOUT THE PROGRAM
 
-Notation. Bytes are numbered from 0; a||b is concatenation; "..." is ASCII text and \0
-is a zero byte. u32(n) is n as 4 bytes, big-endian. H = SHA-512. HMAC(k, m) = HMAC-SHA-512
-with key k. "The first 20 bits" of a hash are read most significant bit first.
+Notation. Bytes are numbered from 0. || joins byte strings end to end. "..." is ASCII
+text and \0 is a zero byte. u32(n) is the number n as 4 bytes, big-endian. H is SHA-512,
+and HMAC(key, msg) is HMAC-SHA-512. "The first 20 bits" of a hash are read most
+significant bit first. ceil(y) rounds y up to a whole number.
 
 1. Characters. Each character is 5 bits, its position in 0123456789ABCDEFGHJKMNPQRSTVWXYZ
    (read O as 0, and I and L as 1; ignore case, spaces and hyphens). Bits are packed into
    bytes most significant bit first: 32 characters are 20 bytes, 8 characters are 5 bytes.
 
-2. Lines. A page has a header line (printed at the top and the bottom) and numbered lines.
-   ID= is 8 characters: 5 bytes, called id. Numbered line i (i = 1, 2, ...) has 32
-   characters of data d (20 bytes) and 4 check characters (20 bits). Use a line only if the
-   check equals the first 20 bits of H("keyshare v2 line\0" || id || g || u32(i-1) || d),
-   where g is "C"||\0 on ciphertext pages and "S"||x on share X=x.
+2. Pages. A page is either the ciphertext or one share. Its header line, printed at the top
+   and the bottom, has these fields:
+     ID=        8 characters: 5 bytes, called id; the same on every page of one file
+     X=, N=, T= on share pages only: this share's number x, the number N of shares made,
+                and the number T of shares needed to decrypt
+     BYTES=     the number B of bytes the page holds (its payload)
+     LINES=     two numbers K+P: the lines form blocks of at most K data lines, each
+                followed by P parity lines that allow damaged lines to be rebuilt
+     CHECK=     a checksum of the header (see the end of this page)
+   Below the header are numbered lines. Line i (i = 1, 2, ...) has 32 characters of data
+   d (20 bytes) and 4 check characters (20 bits). Let g be "C"||\0 on the ciphertext page
+   and "S"||x on share x (x as one byte). Use a line only if its check equals the first
+   20 bits of H("keyshare v2 line\0" || id || g || u32(i-1) || d).
 
-3. Field. GF(2^8): a byte is a polynomial over GF(2) (bit 7 is x^7), modulo
-   x^8+x^4+x^3+x^2+1. Addition and subtraction are XOR. A polynomial f of degree < k is
-   determined by its values at k distinct points x_j:
-     f(x) = SUM_j f(x_j) * PRODUCT_{m != j} (x - x_m) / (x_j - x_m).
+3. Field. GF(2^8): a byte is a polynomial in z with coefficients 0 or 1 (bit 7 is the
+   coefficient of z^7), taken modulo z^8+z^4+z^3+z^2+1. Addition and subtraction are XOR.
+   A polynomial f of degree less than k is determined by its values at any k distinct
+   points x_1, ..., x_k:
+     f(z) = SUM over j of f(x_j) * PRODUCT over m != j of (z - x_m) / (x_j - x_m).
 
-4. Error correction. Let BYTES=B and LINES=K+P. There are D = ceil(B/20) data lines. The
-   numbered lines form blocks: block b (from 0) has k = min(K, D - b*K) data lines followed
-   by P parity lines. Number the lines of a block p = 0, 1, ..., k+P-1. For each byte
-   position c (0..19) there is a polynomial f_c of degree < k such that byte c of line p is
-   f_c(p), taking p as a byte. So any k good lines of a block give every f_c, and the data
-   lines are f_c(0), ..., f_c(k-1). The page's payload is the data lines in order, cut to B
-   bytes.
+4. Error correction. The page has D = ceil(B/20) data lines in all. Block b (b = 0, 1, ...)
+   is k = min(K, D - b*K) data lines followed by P parity lines. Number the lines of a block
+   p = 0, 1, ..., k+P-1. For each byte position c (0 to 19) there is a polynomial f_c of
+   degree less than k such that byte c of line p is f_c(p), taking p as a byte. So any k
+   good lines of a block give every f_c (section 3), and the block's data lines are
+   f_c(0), ..., f_c(k-1). The payload is all data lines in order, cut to B bytes.
 
-5. Key. A share's payload is 0||s (where all N shares are needed) or 1||x||s (where any T
-   shares are enough); s is 32 bytes. The 32-byte key material M is
-     all needed:  M = s_1 XOR s_2 XOR ... XOR s_N,
-     any T:       M[i] = SUM_j s_j[i] * PRODUCT_{m != j} x_m / (x_j - x_m)
-   over T shares with distinct numbers x_j (this is f(0) from section 3, per byte i).
+5. Key. A share's payload is 0||s when all N shares are needed, or 1||x||s when any T are
+   enough, where s is 32 bytes. Number the shares you have j = 1, 2, ..., and call their
+   s and x values s_j and x_j. The 32-byte key material M is, for each byte r (0 to 31):
+     all needed:  M[r] = s_1[r] XOR s_2[r] XOR ... XOR s_N[r];
+     any T:       M[r] = SUM over j of s_j[r] * PRODUCT over m != j of x_m / (x_j - x_m),
+   using T shares (this is f(0) from section 3).
 
-6. Decryption. The ciphertext payload is "KSC2" || id || V || C || t, where V is 16 bytes
-   and t is the last 64 bytes. Let
+6. Decryption. The ciphertext page's payload is "KSC2" || id || V || C || tag, where V is
+   16 bytes, tag is the last 64 bytes, and C is everything in between. Let
      E = the first 32 bytes of HMAC(M, "keyshare v2: AES-256-CTR key"),
      A = HMAC(M, "keyshare v2: HMAC-SHA512 key").
-   The file is authentic only if t = HMAC(A, "keyshare v2: container\0" || everything before
-   t); otherwise a share or a line is wrong (try other shares or lines). Then plaintext
-   block j (16 bytes, j = 0, 1, ...) is C_j XOR AES-256-Encrypt(E, V + j mod 2^128), with V
-   and V + j as big-endian numbers; the last block may be short.
+   The file is authentic only if tag = HMAC(A, "keyshare v2: container\0" || everything
+   before tag); otherwise a share or a line is wrong (try other shares or lines). Split C
+   into 16-byte blocks C_0, C_1, ... (the last may be shorter). Plaintext block q is
+   C_q XOR AES-256-Encrypt(E, V + q mod 2^128), reading V + q as a 16-byte big-endian
+   number and cutting the result to the length of C_q.
 
-The header's CHECK= is the first 20 bits of H("keyshare v2 header\0" || the header text
-before " CHECK=", in capitals with single spaces, as printed).
+Header check. CHECK= is 4 characters (20 bits): the first 20 bits of
+H("keyshare v2 header\0" || the header text before " CHECK=", in capitals with single
+spaces, as printed).
 Program and source code: https://github.com/tmroeder/keyshare
