@@ -1,0 +1,553 @@
+//! The `keyshare` command line.
+
+use crate::armor::{self, Collector, Header, Kind, LineResult, Next, Report};
+use crate::container;
+use crate::error::{Error, Result};
+use crate::gocompat;
+use crate::rng::{OsRandom, Random};
+use crate::sharing::{self, Share};
+use std::collections::HashMap;
+use std::io::{BufRead, Write};
+use std::path::Path;
+use zeroize::Zeroizing;
+
+const USAGE: &str = "\
+keyshare: encrypt a file and split its key into printable shares.
+
+USAGE:
+  keyshare encrypt [--shares N] [--threshold T] [--parity PCT] [--force] INPUT PREFIX
+      Encrypts INPUT. Writes PREFIX.ciphertext.txt and PREFIX.share1.txt ...
+      PREFIX.shareN.txt. With --threshold T (1 <= T <= N <= 255) any T shares
+      decrypt; without it, all N are needed. --parity sets the extra
+      error-correction lines (default 14%, at least 2 per block).
+
+  keyshare decrypt --out OUTPUT [--threshold T] [--legacy] [--force] CIPHERTEXT SHARE...
+      Repairs damaged lines, finds corrupted shares when there are spare
+      ones, checks authenticity, and writes OUTPUT. Also reads the base64
+      files of the Go version of keyshare (--threshold is optional for those;
+      --legacy is needed for files from before its HMAC fix).
+
+  keyshare type [--force] OUTPUT
+      Type in a printed share or ciphertext line by line. Each line is checked
+      as you enter it; press Enter on an unreadable line to skip it. Stops
+      as soon as it has enough lines, and writes a clean copy to OUTPUT.
+
+  keyshare check FILE...
+      Reports damaged lines and whether each file is recoverable.
+
+  keyshare repair [--force] INPUT OUTPUT
+      Writes a clean, fully repaired copy of a damaged file.
+
+Output files are created with mode 0600, and existing files are only
+overwritten with --force.
+";
+
+/// Standard streams, so tests can drive the CLI.
+pub struct Io<'a> {
+    pub stdin: &'a mut dyn BufRead,
+    pub stdout: &'a mut dyn Write,
+    pub stderr: &'a mut dyn Write,
+}
+
+struct Args {
+    flags: HashMap<String, String>,
+    positional: Vec<String>,
+}
+
+fn parse_args(args: &[String], valued: &[&str], boolean: &[&str]) -> Result<Args> {
+    let mut flags = HashMap::new();
+    let mut positional = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            positional.extend(it.by_ref().cloned());
+            break;
+        }
+        let Some(name) = a
+            .strip_prefix("--")
+            .or_else(|| a.strip_prefix('-'))
+            .filter(|n| !n.is_empty())
+        else {
+            positional.push(a.clone());
+            continue;
+        };
+        let (name, inline) = match name.split_once('=') {
+            Some((n, v)) => (n, Some(v.to_string())),
+            None => (name, None),
+        };
+        let name = if name == "count" { "shares" } else { name }; // the Go flag name
+        let name = if name == "o" { "out" } else { name };
+        if valued.contains(&name) {
+            let v = match inline {
+                Some(v) => v,
+                None => it
+                    .next()
+                    .cloned()
+                    .ok_or_else(|| Error::Invalid(format!("--{name} needs a value")))?,
+            };
+            flags.insert(name.to_string(), v);
+        } else if boolean.contains(&name) && inline.is_none() {
+            flags.insert(name.to_string(), String::new());
+        } else {
+            return Err(Error::Invalid(format!("unknown option --{name}")));
+        }
+    }
+    Ok(Args { flags, positional })
+}
+
+impl Args {
+    fn has(&self, f: &str) -> bool {
+        self.flags.contains_key(f)
+    }
+
+    fn num(&self, f: &str, default: usize) -> Result<usize> {
+        match self.flags.get(f) {
+            None => Ok(default),
+            Some(v) => v
+                .parse()
+                .map_err(|_| Error::Invalid(format!("--{f}: {v} is not a number"))),
+        }
+    }
+}
+
+/// Writes a file with mode 0600, refusing to overwrite unless `force`.
+fn write_file(path: &str, data: &[u8], force: bool) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).mode(0o600);
+    if force {
+        o.create(true).truncate(true);
+    } else {
+        o.create_new(true);
+    }
+    let mut f = o.open(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            Error::Invalid(format!("{path} already exists (use --force to overwrite)"))
+        } else {
+            Error::Invalid(format!("{path}: {e}"))
+        }
+    })?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    Ok(())
+}
+
+fn read_file(path: &str) -> Result<Zeroizing<Vec<u8>>> {
+    std::fs::read(path)
+        .map(Zeroizing::new)
+        .map_err(|e| Error::Invalid(format!("{path}: {e}")))
+}
+
+/// A file as loaded from disk.
+enum Loaded {
+    /// A KEYSHARE-2 file, repaired.
+    Armored(armor::Decoded),
+    /// A base64 file from the Go version.
+    Go(Zeroizing<Vec<u8>>),
+}
+
+fn load(path: &str) -> Result<Loaded> {
+    let raw = read_file(path)?;
+    let text =
+        std::str::from_utf8(&raw).map_err(|_| Error::Format(format!("{path}: not a text file")))?;
+    if armor::is_armored(text) {
+        return armor::decode(text)
+            .map(Loaded::Armored)
+            .map_err(|e| match e {
+                Error::Format(m) => Error::Format(format!("{path}: {m}")),
+                Error::Unrecoverable(m) => Error::Unrecoverable(format!("{path}: {m}")),
+                e => e,
+            });
+    }
+    crate::base64::decode(text)
+        .map(|b| Loaded::Go(Zeroizing::new(b)))
+        .ok_or_else(|| {
+            Error::Format(format!(
+                "{path}: neither a KEYSHARE-2 file nor a base64 file"
+            ))
+        })
+}
+
+fn list(v: &[usize]) -> String {
+    v.iter()
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn describe_report(path: &str, r: &Report) -> Option<String> {
+    let mut parts = Vec::new();
+    if !r.missing.is_empty() {
+        parts.push(format!("rebuilt unreadable line(s) {}", list(&r.missing)));
+    }
+    if !r.corrected.is_empty() {
+        parts.push(format!("corrected wrong line(s) {}", list(&r.corrected)));
+    }
+    (!parts.is_empty()).then(|| format!("{path}: {}", parts.join("; ")))
+}
+
+/// Runs the command line. Returns the process exit code.
+pub fn run(args: &[String], io: &mut Io) -> i32 {
+    let Some((cmd, rest)) = args.split_first() else {
+        let _ = write!(io.stderr, "{USAGE}");
+        return 2;
+    };
+    let result = match cmd.as_str() {
+        "encrypt" => encrypt(rest, io, &mut OsRandom),
+        "decrypt" => decrypt(rest, io),
+        "type" => type_in(rest, io),
+        "check" => check(rest, io),
+        "repair" => repair(rest, io),
+        "help" | "--help" | "-h" | "-help" => {
+            let _ = write!(io.stdout, "{USAGE}");
+            return 0;
+        }
+        other => Err(Error::Invalid(format!(
+            "unknown command {other:?}; see keyshare help"
+        ))),
+    };
+    match result {
+        Ok(code) => code,
+        Err(e) => {
+            let _ = writeln!(io.stderr, "keyshare: {e}");
+            if matches!(e, Error::Invalid(_)) { 2 } else { 1 }
+        }
+    }
+}
+
+/// `encrypt`, with the random source injectable for tests.
+pub fn encrypt(args: &[String], io: &mut Io, rng: &mut dyn Random) -> Result<i32> {
+    let a = parse_args(args, &["shares", "threshold", "parity"], &["force"])?;
+    let [input, prefix] = a.positional.as_slice() else {
+        return Err(Error::Invalid(
+            "usage: keyshare encrypt [options] INPUT PREFIX".into(),
+        ));
+    };
+    let n = a.num("shares", 4)?;
+    let t = a.num("threshold", 0)?;
+    let pct = u32::try_from(a.num("parity", armor::DEFAULT_PARITY_PERCENT as usize)?)
+        .map_err(|_| Error::Invalid("--parity is too large".into()))?;
+    if pct > armor::MAX_PARITY_PERCENT {
+        return Err(Error::Invalid(format!(
+            "--parity can be at most {}",
+            armor::MAX_PARITY_PERCENT
+        )));
+    }
+    if n == 0 || n > sharing::MAX_SHARES {
+        return Err(Error::Invalid(format!(
+            "--shares must be between 1 and {}",
+            sharing::MAX_SHARES
+        )));
+    }
+    if t > n {
+        return Err(Error::Invalid("--threshold can't exceed --shares".into()));
+    }
+    let ct_path = format!("{prefix}.ciphertext.txt");
+    let share_paths: Vec<String> = (1..=n).map(|i| format!("{prefix}.share{i}.txt")).collect();
+    if !a.has("force") {
+        for p in std::iter::once(&ct_path).chain(&share_paths) {
+            if Path::new(p).exists() {
+                return Err(Error::Invalid(format!(
+                    "{p} already exists (use --force to overwrite)"
+                )));
+            }
+        }
+    }
+
+    let plaintext = read_file(input)?;
+    let (sealed, material, id) = container::seal(&plaintext, rng)?;
+    let shares = if t == 0 {
+        sharing::split_xor(&material, n, rng)?
+    } else {
+        sharing::split_shamir(&material, t, n, rng)?
+    };
+    let effective_t = if t == 0 { n } else { t };
+
+    let ct_header = Header::new(Kind::Ciphertext, id, sealed.len(), pct)?;
+    write_file(
+        &ct_path,
+        armor::encode(&ct_header, &sealed).as_bytes(),
+        a.has("force"),
+    )?;
+    let mut share_lines = 0;
+    for (i, (share, path)) in shares.iter().zip(&share_paths).enumerate() {
+        let kind = Kind::Share {
+            x: (i + 1) as u8,
+            n: n as u8,
+            t: effective_t as u8,
+        };
+        let h = Header::new(kind, id, share.bytes.len(), pct)?;
+        share_lines = h.total_lines();
+        let text = Zeroizing::new(armor::encode(&h, &share.bytes));
+        write_file(path, text.as_bytes(), a.has("force"))?;
+    }
+    writeln!(
+        io.stdout,
+        "Wrote {ct_path} ({} lines) and {n} shares of {share_lines} lines each ({}).\nFile id {}.",
+        ct_header.total_lines(),
+        if t == 0 {
+            format!("all {n} needed")
+        } else {
+            format!("any {t} decrypt")
+        },
+        armor::format_id(&id)
+    )?;
+    Ok(0)
+}
+
+fn decrypt(args: &[String], io: &mut Io) -> Result<i32> {
+    let a = parse_args(args, &["out", "threshold"], &["legacy", "force"])?;
+    let Some(out) = a.flags.get("out") else {
+        return Err(Error::Invalid("decrypt needs --out OUTPUT".into()));
+    };
+    let Some((ct_path, share_paths)) = a.positional.split_first() else {
+        return Err(Error::Invalid(
+            "usage: keyshare decrypt --out OUTPUT CIPHERTEXT SHARE...".into(),
+        ));
+    };
+    if share_paths.is_empty() {
+        return Err(Error::Invalid("no share files given".into()));
+    }
+
+    let ciphertext = load(ct_path)?;
+    let ct_id = match &ciphertext {
+        Loaded::Armored(d) => {
+            if d.header.kind != Kind::Ciphertext {
+                return Err(Error::Invalid(format!(
+                    "{ct_path} is a share, not a ciphertext"
+                )));
+            }
+            if let Some(m) = describe_report(ct_path, &d.report) {
+                writeln!(io.stderr, "{m}")?;
+            }
+            Some(d.header.id)
+        }
+        Loaded::Go(_) => None,
+    };
+
+    let mut shares = Vec::new();
+    let mut header_t: Option<usize> = None;
+    for p in share_paths {
+        match load(p)? {
+            Loaded::Armored(d) => {
+                let Kind::Share { t, .. } = d.header.kind else {
+                    return Err(Error::Invalid(format!("{p} is a ciphertext, not a share")));
+                };
+                if let Some(id) = ct_id
+                    && d.header.id != id
+                {
+                    return Err(Error::Invalid(format!(
+                        "{p} belongs to file {}, but the ciphertext is file {}",
+                        armor::format_id(&d.header.id),
+                        armor::format_id(&id)
+                    )));
+                }
+                if header_t.is_some_and(|h| h != t as usize) {
+                    return Err(Error::Invalid(format!(
+                        "{p} has a different threshold from the other shares"
+                    )));
+                }
+                header_t = Some(t as usize);
+                if let Some(m) = describe_report(p, &d.report) {
+                    writeln!(io.stderr, "{m}")?;
+                }
+                shares.push(Share::from_bytes(d.payload.to_vec())?);
+            }
+            Loaded::Go(b) => shares.push(Share::from_bytes(b.to_vec())?),
+        }
+    }
+    let threshold = match a.flags.get("threshold") {
+        Some(_) => Some(a.num("threshold", 0)?).filter(|&t| t > 0),
+        None => header_t,
+    };
+    let combined = sharing::combine(&shares, threshold)?;
+    if !combined.bad_shares.is_empty() {
+        writeln!(
+            io.stderr,
+            "share(s) {} are corrupted; recovered the key from the others",
+            combined
+                .bad_shares
+                .iter()
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )?;
+    }
+
+    let plaintext = match &ciphertext {
+        Loaded::Armored(d) => container::open(&d.payload, &combined.secret)?,
+        Loaded::Go(blob) => {
+            if a.has("legacy") {
+                writeln!(
+                    io.stderr,
+                    "warning: --legacy accepts old Go files whose integrity can't be verified"
+                )?;
+            }
+            gocompat::open(blob, &combined.secret, a.has("legacy"))?
+        }
+    };
+    write_file(out, &plaintext, a.has("force"))?;
+    writeln!(
+        io.stdout,
+        "Decrypted {ct_path} to {out} ({} bytes).",
+        plaintext.len()
+    )?;
+    Ok(0)
+}
+
+fn read_line(io: &mut Io, prompt: &str) -> Result<String> {
+    write!(io.stdout, "{prompt}")?;
+    io.stdout.flush()?;
+    let mut s = String::new();
+    if io.stdin.read_line(&mut s)? == 0 {
+        return Err(Error::Invalid(
+            "input ended before the file was complete".into(),
+        ));
+    }
+    Ok(s)
+}
+
+/// Interactively collects a printed file. Returns its header and payload.
+pub fn transcribe(io: &mut Io) -> Result<(Header, Zeroizing<Vec<u8>>, Report)> {
+    writeln!(
+        io.stdout,
+        "Type the line that starts with KEYSHARE-2 (at the top or the bottom of the page)."
+    )?;
+    let header = loop {
+        let line = read_line(io, "header> ")?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        match Header::parse(&line) {
+            Ok(h) => break h,
+            Err(e) => writeln!(
+                io.stdout,
+                "  {e}. Retype it, or try the copy at the other end of the page."
+            )?,
+        }
+    };
+    writeln!(
+        io.stdout,
+        "  OK: {}. {} lines in blocks of {} data + {} parity lines.\n  \
+         Type each line as asked; press Enter to skip a line you can't read.",
+        header.description(),
+        header.total_lines(),
+        header.block_data,
+        header.block_parity
+    )?;
+    let mut c = Collector::new(header.clone());
+    loop {
+        match c.next() {
+            Next::Done => break,
+            Next::Impossible { block, have, need } => {
+                let (start, k) = header.block(block);
+                return Err(Error::Unrecoverable(format!(
+                    "lines {}-{} have only {have} readable lines; {need} are needed",
+                    start + 1,
+                    start + k + header.block_parity
+                )));
+            }
+            Next::Line(i) => {
+                let line = read_line(io, &format!("line {}> ", i + 1))?;
+                let t = line.trim();
+                if t.is_empty() || t == "?" {
+                    c.skip(i);
+                    writeln!(io.stdout, "  skipped")?;
+                    continue;
+                }
+                match c.offer(i, t) {
+                    LineResult::Accepted(j) if j == i => writeln!(io.stdout, "  ok")?,
+                    LineResult::Accepted(j) => {
+                        writeln!(io.stdout, "  that was line {}; saved it", j + 1)?
+                    }
+                    LineResult::Malformed => writeln!(
+                        io.stdout,
+                        "  expected 32 data characters and a 4-character checksum. Retype it, or press Enter to skip."
+                    )?,
+                    LineResult::ChecksumMismatch => writeln!(
+                        io.stdout,
+                        "  doesn't match its checksum (probably a typo). Retype it, or press Enter to skip."
+                    )?,
+                }
+            }
+        }
+    }
+    let (payload, report) = c.finish()?;
+    Ok((header, payload, report))
+}
+
+fn type_in(args: &[String], io: &mut Io) -> Result<i32> {
+    let a = parse_args(args, &[], &["force"])?;
+    let [out] = a.positional.as_slice() else {
+        return Err(Error::Invalid(
+            "usage: keyshare type [--force] OUTPUT".into(),
+        ));
+    };
+    if !a.has("force") && Path::new(out).exists() {
+        return Err(Error::Invalid(format!(
+            "{out} already exists (use --force to overwrite)"
+        )));
+    }
+    let (header, payload, report) = transcribe(io)?;
+    let text = Zeroizing::new(armor::encode(&header, &payload));
+    write_file(out, text.as_bytes(), a.has("force"))?;
+    if let Some(m) = describe_report(out, &report) {
+        writeln!(io.stdout, "{m}")?;
+    }
+    writeln!(io.stdout, "Wrote a clean copy to {out}.")?;
+    Ok(0)
+}
+
+fn check(args: &[String], io: &mut Io) -> Result<i32> {
+    let a = parse_args(args, &[], &[])?;
+    if a.positional.is_empty() {
+        return Err(Error::Invalid("usage: keyshare check FILE...".into()));
+    }
+    let mut code = 0;
+    for p in &a.positional {
+        match load(p) {
+            Ok(Loaded::Armored(d)) => {
+                let what = d.header.description();
+                match describe_report(p, &d.report) {
+                    None => writeln!(
+                        io.stdout,
+                        "{p}: OK ({what}, {} lines)",
+                        d.header.total_lines()
+                    )?,
+                    Some(m) => writeln!(io.stdout, "{m} -- recoverable ({what})")?,
+                }
+            }
+            Ok(Loaded::Go(b)) => writeln!(
+                io.stdout,
+                "{p}: base64 file from the Go version ({} bytes; no error correction)",
+                b.len()
+            )?,
+            Err(e) => {
+                writeln!(io.stdout, "{p}: NOT recoverable: {e}")?;
+                code = 1;
+            }
+        }
+    }
+    Ok(code)
+}
+
+fn repair(args: &[String], io: &mut Io) -> Result<i32> {
+    let a = parse_args(args, &[], &["force"])?;
+    let [input, out] = a.positional.as_slice() else {
+        return Err(Error::Invalid(
+            "usage: keyshare repair [--force] INPUT OUTPUT".into(),
+        ));
+    };
+    let Loaded::Armored(d) = load(input)? else {
+        return Err(Error::Invalid(format!(
+            "{input} is a Go-version base64 file, which has no error correction"
+        )));
+    };
+    let text = Zeroizing::new(armor::encode(&d.header, &d.payload));
+    write_file(out, text.as_bytes(), a.has("force"))?;
+    match describe_report(input, &d.report) {
+        Some(m) => writeln!(io.stdout, "{m}\nWrote a clean copy to {out}.")?,
+        None => writeln!(io.stdout, "{input} had no damage; wrote a copy to {out}.")?,
+    }
+    Ok(0)
+}

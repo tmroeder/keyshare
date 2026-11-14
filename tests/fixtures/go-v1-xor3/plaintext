@@ -1,0 +1,1 @@
+Fixture plaintext for the keyshare Rust port. It is longer than a few AES blocks so that CTR mode is exercised across block boundaries.
