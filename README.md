@@ -69,9 +69,15 @@ KEYSHARE-2 SHARE ID=YBTN-AX2W X=2 N=5 T=3 BYTES=34 LINES=2+2 CHECK=2ZSG
   (encrypt-then-MAC). The MAC covers the magic number, the file id, the IV and
   the ciphertext.
 * **Sharing.** XOR (n of n), or byte-wise Shamir (t of n, n ≤ 255) over
-  GF(2^8) with uniformly random coefficients. `proofs/Keyshare.lean` proves
-  in Lean that any t−1 shares carry no information about the key.
-  Field arithmetic is constant-time.
+  GF(2^8) with uniformly random coefficients. Field arithmetic is
+  constant-time. All of this arithmetic lives in the dependency-free
+  `keyshare-core` crate (`core/`).
+* **Proofs.** `proofs/` has machine-checked Lean proofs: the secrecy of both
+  sharing schemes, correct reconstruction, and the error correction (any K
+  good lines rebuild a block; a Berlekamp–Welch result that passes its check
+  is right). `proofs/V1` keeps the proofs about the original Go scheme, and
+  `proofs/aeneas` is set up for proofs about the Rust code itself, through
+  Aeneas. See [proofs/README.md](proofs/README.md).
 * **Bad shares.** Shamir shares are Reed–Solomon codewords. Given more than
   t shares, `decrypt` uses Berlekamp–Welch decoding to find and ignore up to
   (m−t)/2 corrupted shares, and names them.

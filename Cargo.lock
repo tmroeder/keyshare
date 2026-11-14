@@ -98,9 +98,14 @@ version = "2.0.0"
 dependencies = [
  "aes",
  "hmac",
+ "keyshare-core",
  "sha2",
  "zeroize",
 ]
+
+[[package]]
+name = "keyshare-core"
+version = "2.0.0"
 
 [[package]]
 name = "libc"

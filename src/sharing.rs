@@ -4,7 +4,7 @@
 //! XOR shares are `[0, data...]` and Shamir shares are `[1, x, data...]`.
 //!
 //! Every byte of the secret gets its own Shamir instance with independent,
-//! uniformly random coefficients. `proofs/Keyshare.lean` proves that any t-1
+//! uniformly random coefficients. `proofs/V2/Sharing.lean` proves that any t-1
 //! shares then carry no information about the secret.
 
 use crate::error::{Error, Result, format_err};
@@ -78,17 +78,18 @@ pub fn split_xor(secret: &[u8], n: usize, rng: &mut dyn Random) -> Result<Vec<Sh
     if n == 0 {
         return Err(Error::Invalid("need at least one share".into()));
     }
-    let mut last = Zeroizing::new(vec![XOR]);
-    last.extend_from_slice(secret);
+    let width = secret.len();
+    let mut randoms = Zeroizing::new(vec![0u8; width * (n - 1)]);
+    rng.fill(&mut randoms)?;
     let mut shares = Vec::with_capacity(n);
-    for _ in 0..n - 1 {
-        let mut s = Zeroizing::new(vec![0u8; secret.len() + 1]);
-        rng.fill(&mut s[1..])?;
-        for (l, b) in last[1..].iter_mut().zip(&s[1..]) {
-            *l ^= b;
-        }
+    for j in 0..n - 1 {
+        let mut s = Zeroizing::new(vec![XOR]);
+        s.extend_from_slice(&randoms[j * width..(j + 1) * width]);
         shares.push(Share { bytes: s });
     }
+    let tail = Zeroizing::new(keyshare_core::xor::last_share(secret, &randoms));
+    let mut last = Zeroizing::new(vec![XOR]);
+    last.extend_from_slice(&tail);
     shares.push(Share { bytes: last });
     Ok(shares)
 }
@@ -111,22 +112,14 @@ pub fn split_shamir(secret: &[u8], t: usize, n: usize, rng: &mut dyn Random) -> 
     let m = t - 1;
     let mut coeffs = Zeroizing::new(vec![0u8; secret.len() * m]);
     rng.fill(&mut coeffs)?;
-    let mut poly = Zeroizing::new(vec![0u8; t]);
-    let mut shares: Vec<Share> = (1..=n)
-        .map(|x| {
-            let mut b = Zeroizing::new(Vec::with_capacity(secret.len() + 2));
-            b.extend_from_slice(&[THRESHOLD, x as u8]);
-            Share { bytes: b }
-        })
-        .collect();
-    for (i, &s) in secret.iter().enumerate() {
-        poly[0] = s;
-        poly[1..].copy_from_slice(&coeffs[i * m..(i + 1) * m]);
-        for (j, share) in shares.iter_mut().enumerate() {
-            share.bytes.push(eval(&poly, (j + 1) as u8));
-        }
+    let mut shares = Vec::with_capacity(n);
+    for x in 1..=n as u8 {
+        let data = Zeroizing::new(keyshare_core::shamir::share_at(secret, &coeffs, m, x));
+        let mut b = Zeroizing::new(Vec::with_capacity(secret.len() + 2));
+        b.extend_from_slice(&[THRESHOLD, x]);
+        b.extend_from_slice(&data);
+        shares.push(Share { bytes: b });
     }
-    poly.zeroize();
     Ok(shares)
 }
 
@@ -167,12 +160,11 @@ pub fn combine(shares: &[Share], threshold: Option<usize>) -> Result<Combined> {
                 need: t,
             });
         }
-        let mut secret = Zeroizing::new(vec![0u8; len - 1]);
+        let mut flat = Zeroizing::new(Vec::with_capacity(shares.len() * (len - 1)));
         for s in shares {
-            for (o, b) in secret.iter_mut().zip(s.data()) {
-                *o ^= b;
-            }
+            flat.extend_from_slice(s.data());
         }
+        let secret = Zeroizing::new(keyshare_core::xor::combine(&flat, len - 1));
         return Ok(Combined {
             secret,
             bad_shares: Vec::new(),

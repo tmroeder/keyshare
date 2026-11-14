@@ -1,19 +1,22 @@
 //! Arithmetic in GF(2^8) = GF(2)[x] / (x^8 + x^4 + x^3 + x^2 + 1).
 //!
-//! This is the Reed–Solomon field (polynomial 0x11d) that the Go keyshare uses,
-//! so shares from the Go version reassemble here. Addition is XOR.
-//! Multiplication and inversion do no secret-dependent branches or memory
-//! lookups, so they don't leak key or share bytes through timing.
+//! This is the Reed–Solomon field (polynomial 0x11d) that the Go keyshare
+//! uses, so Go shares reassemble here. Addition is XOR. Multiplication and
+//! inversion do no secret-dependent branches or memory lookups.
 
 /// Multiplies `a` and `b` in constant time.
-#[inline]
-pub fn mul(mut a: u8, mut b: u8) -> u8 {
-    let mut p = 0u8;
-    for _ in 0..8 {
-        p ^= (b & 1).wrapping_neg() & a;
+pub fn mul(a: u8, b: u8) -> u8 {
+    let mut a = a;
+    let mut b = b;
+    let mut p: u8 = 0;
+    let mut i = 0;
+    while i < 8 {
+        // (b & 1).wrapping_neg() is 0xff if the low bit of b is set, else 0.
+        p ^= (0u8.wrapping_sub(b & 1)) & a;
         let hi = a >> 7;
-        a = (a << 1) ^ (hi.wrapping_neg() & 0x1d);
+        a = (a << 1) ^ (0u8.wrapping_sub(hi) & 0x1d);
         b >>= 1;
+        i += 1;
     }
     p
 }
@@ -22,9 +25,11 @@ pub fn mul(mut a: u8, mut b: u8) -> u8 {
 pub fn inv(a: u8) -> u8 {
     let mut sq = mul(a, a); // a^2
     let mut r = sq;
-    for _ in 0..6 {
+    let mut i = 0;
+    while i < 6 {
         sq = mul(sq, sq); // a^4, a^8, ..., a^128
         r = mul(r, sq); // a^6, a^14, ..., a^254
+        i += 1;
     }
     r
 }

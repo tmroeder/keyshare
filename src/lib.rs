@@ -20,12 +20,11 @@ pub mod cli;
 pub mod container;
 pub mod crypto;
 pub mod error;
-pub mod gf;
 pub mod gocompat;
-pub mod poly;
 pub mod print;
 pub mod rng;
 pub mod sharing;
 pub mod spec;
 
 pub use error::{Error, Result};
+pub use keyshare_core::{gf, poly};

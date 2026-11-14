@@ -1,0 +1,10 @@
+name = "keyshare-proofs"
+defaultTargets = ["V1", "V2"]
+
+# V1: the original byte-wise Shamir scheme (Go keyshare). Unchanged.
+[[lean_lib]]
+name = "V1"
+
+# V2: the Rust keyshare (format 2): sharing and Reed-Solomon error correction.
+[[lean_lib]]
+name = "V2"
