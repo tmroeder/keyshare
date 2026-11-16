@@ -23,3 +23,13 @@ name = "KeyshareCore"
 # Theorems about the generated code, connecting it to V2.
 [[lean_lib]]
 name = "CodeProofs"
+
+# A plain Lean model of GF(2^8) multiplication, compiled to native code so
+# that `native_decide` checks over all bytes run quickly.
+[[lean_lib]]
+name = "GFSpec"
+precompileModules = true
+
+# Exhaustive checks of GFSpec over all bytes (native_decide).
+[[lean_lib]]
+name = "GFCheck"
