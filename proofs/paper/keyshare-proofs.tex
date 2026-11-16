@@ -30,7 +30,7 @@
 
 \title{Secret Sharing and Error Correction in \texttt{keyshare}:\\ What the Lean Proofs Establish}
 \author{}
-\date{14 November 2026}
+\date{16 November 2026}
 
 \begin{document}
 \maketitle
@@ -53,9 +53,13 @@ the block, and that a Berlekamp--Welch result that passes the code's own
 check is the right one. It also proves that both sharing schemes recover the
 secret and reveal nothing about the 32-byte key to a coalition that is
 missing shares.
-Part~III relates the mathematics to the Rust code: the plan for proving
-things about the code itself through the Aeneas translation to Lean, and
-what that translation does and doesn't guarantee.
+Part~III proves that the Rust code computes these mathematical objects. The
+Aeneas toolchain translates the arithmetic core of the Rust implementation
+into Lean, and every function in it is proved correct: field arithmetic,
+polynomial evaluation, interpolation, Shamir sharing and recovery, XOR
+sharing and the Berlekamp--Welch decoder. The proofs apply Part~II's
+theorems to the translated code. The field laws of $\GF{2^8}$ are checked by
+exhaustive computation, which trusts Lean's compiler for those facts.
 \end{abstract}
 
 \section{Summary of results}
@@ -85,17 +89,30 @@ XOR: all the shares give the secret & \lean{xor\_recover} & \ref{sec:sharing} \\
 XOR is perfectly secret & \lean{xor\_perfect} & \ref{sec:sharing} \\
 Shamir is perfectly secret on the 32-byte key & \lean{shamir\_key\_perfect} & \ref{sec:sharing} \\
 XOR is perfectly secret on the 32-byte key & \lean{xor\_key\_perfect} & \ref{sec:sharing} \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Part III: the Rust code (\texttt{proofs/aeneas})}}\\
+\texttt{gf::mul}, \texttt{gf::inv} are $\GF{2^8}$ arithmetic & \lean{gf\_mul\_eq}, \lean{gf\_inv\_eq} & \ref{sec:codegf} \\
+Bytes form a field & \lean{GF8.field} & \ref{sec:codegf} \\
+\texttt{poly::eval} is Horner evaluation & \lean{eval\_spec} & \ref{sec:codepoly} \\
+\texttt{poly::interpolate\_at} returns $f(x)$ & \lean{interpolate\_correct} & \ref{sec:codepoly} \\
+\texttt{shamir::share\_at} computes Shamir shares & \lean{share\_at\_spec} & \ref{sec:codeshare} \\
+\texttt{shamir::recover} returns the secret & \lean{recover\_shares} & \ref{sec:codeshare} \\
+XOR sharing round-trips & \lean{xor\_round\_trip} & \ref{sec:codeshare} \\
+\texttt{poly::berlekamp\_welch}'s answers are right & \lean{berlekamp\_welch\_correct} & \ref{sec:codebw} \\
 \bottomrule
 \end{tabular}
 \end{center}
 
 \noindent
-The formalization uses Lean~4.28 with only its core library (no Mathlib); it
-also builds with Lean~4.36, the version the Aeneas library uses. Fields are
+Parts~I and~II use Lean~4.28 with only its core library (no Mathlib); they
+also build with Lean~4.36, the version the Aeneas library uses. Part~III
+uses Lean~4.36, Aeneas's Lean library and Mathlib. Fields are
 instances of Lean's \lean{Lean.Grind.Field} class, so every theorem holds for
-$\GF{2^8}$, for $\GF{2^{256}}$ and for any other field. The proofs contain no
-\lean{sorry} and use only Lean's three standard axioms (\lean{propext},
-\lean{Classical.choice}, \lean{Quot.sound}).
+$\GF{2^8}$, for $\GF{2^{256}}$ and for any other field. No proof contains
+\lean{sorry}. Parts~I and~II use only Lean's three standard axioms
+(\lean{propext}, \lean{Classical.choice}, \lean{Quot.sound}); Part~III adds
+eleven named axioms from exhaustive \lean{native\_decide} checks
+(\cref{sec:codegf}).
 
 \part{Format 1: byte-wise Shamir sharing}
 
@@ -629,69 +646,205 @@ against any coalition missing a share.
 \end{proof}
 
 \part{From the mathematics to the code}
+\sloppy
 
-\section{The code these theorems describe}\label{sec:code}
+\section{The translated code}\label{sec:code}
 
 All of format~2's arithmetic lives in one crate, \texttt{keyshare-core}
 (\texttt{core/} in the repository), which has no dependencies; the main
-crate calls it. Each function has a counterpart in Part~II:
+crate calls it for all of this computation. The crate is written in the
+subset of Rust that Aeneas \cite{ho-icfp22} translates: plain loops and
+indexing, with no closures, iterator chains, \texttt{?}, trait objects or
+hash maps.
 
-\begin{center}
-\small
-\begin{tabular}{@{}lll@{}}
-\toprule
-Rust (\texttt{keyshare\_core::}) & Lean counterpart & Theorems \\
-\midrule
-\texttt{gf::mul}, \texttt{gf::inv} & field operations of $\GF{2^8}$ & (instance needed; see below) \\
-\texttt{poly::eval} & \lean{horner} & \\
-\texttt{poly::lagrange\_at}, \texttt{dot} & \lean{lagrange} & \ref{thm:lagrange}, \ref{thm:erasure} \\
-\texttt{poly::berlekamp\_welch} & checked output & \ref{cor:bw} \\
-\texttt{shamir::share\_at} & \lean{shareAt} & \ref{cor:bytewise}, \lean{shamir\_key\_perfect} \\
-\texttt{shamir::recover} & Lagrange at 0 & \ref{thm:recover} \\
-\texttt{xor::last\_share}, \texttt{combine} & \lean{xorShares}, sum & \lean{xor\_recover}, \ref{thm:xor} \\
-\bottomrule
-\end{tabular}
-\end{center}
+Charon extracts the crate from the Rust compiler into Aeneas's intermediate
+language, LLBC, and Aeneas translates that into pure Lean functions
+(\texttt{proofs/aeneas/KeyshareCore}, about 1{,}100 lines, checked in). Each
+function returns a value in Aeneas's monad \lean{Result}: a panic, an
+out-of-bounds index or an integer overflow is a failure, and every loop
+becomes a recursive function. Theorems are stated as Hoare triples
+$e \;\{\!\{ v \Rightarrow P(v) \}\!\}$, which say that $e$ \emph{succeeds}
+with a value $v$ satisfying $P$. So every total specification below also
+proves that the function never panics or overflows when its preconditions
+hold.
 
-Today this correspondence is established by reading the code and by tests.
-The Rust tests check the field axioms of \texttt{gf::mul} exhaustively, and
-they check the perfect-secrecy bijection itself on the real code: for $t=2$
-over all of $\GF{2^8}$, and for XOR with $N=2$. An independent decoder
-written from the one-page format description also recovers the files the
-program writes.
+Bytes are read as field elements by $\mathit{toGF} : \texttt{u8} \to
+\mathrm{GF8}$, and byte slices as lists of field elements by
+$\mathit{gfList}$. Loops are proved by well-founded induction on the
+remaining iterations, with Aeneas's \lean{step} tactic applying the specs of
+the operations in the loop body.
 
-\paragraph{Proofs about the code, through Aeneas.} The next step is to make
-the correspondence a theorem. Charon extracts \texttt{keyshare-core} from the
-Rust compiler into Aeneas's intermediate language, LLBC. Aeneas then
-translates it into pure Lean functions in an error monad: a panic or an
-integer overflow becomes a failure, and loops become recursive functions. The
-crate is written in the subset Aeneas handles (plain loops and indexing; no
-closures, iterator chains, \texttt{?}, trait objects or hash maps), and
-\texttt{proofs/aeneas} is set up with the pinned Aeneas version and an
-extraction script. The planned theorems, in order:
-\begin{enumerate}[nosep]
-\item \texttt{gf.mul} and \texttt{gf.inv} never fail and implement
-  multiplication and inversion modulo \texttt{0x11d}. With that, bytes with
-  these operations form a \lean{Lean.Grind.Field}, so all of Part~II applies
-  to bytes.
-\item \texttt{poly.eval} is \lean{horner}, and \texttt{dot} is the dot product.
-\item \texttt{poly.lagrange\_at} computes the Lagrange basis values, so
-  \texttt{interpolate\_at} is \lean{lagrange}.
-\item \texttt{shamir.share\_at} is \lean{shareAt} byte by byte, and
-  \texttt{shamir.recover} returns the secret from any $t$ shares.
-\item \texttt{xor.last\_share} and \texttt{xor.combine} match \lean{xorShares}
-  and its sum.
-\item The output of \texttt{poly.berlekamp\_welch} satisfies the hypotheses
-  of \cref{cor:bw}.
-\end{enumerate}
-These aren't done yet: the extraction needs a Rust nightly toolchain and
-Mathlib, so it has to run on a machine with normal network access.
+One change to the Rust was needed. Aeneas could not merge the control flow of
+a loop that followed a branch containing another loop over the same mutable
+slice, which happened in the Gaussian elimination. Splitting the row
+operations into small helper functions fixed it, with no change in behavior.
+
+\section{Field arithmetic}\label{sec:codegf}
+
+The translated \texttt{gf.mul} runs \lean{Result}'s interpreter-level loop,
+which is too slow to check exhaustively on its own. So the proof goes through
+a plain Lean copy of the same algorithm, $\mathit{mulSpec}$ and
+$\mathit{invSpec}$ on \lean{UInt8} (\texttt{GFSpec}), compiled to native code.
+
+\begin{theorem}[\lean{mul\_check}, \lean{inv\_check}; \lean{gf\_mul\_eq}, \lean{gf\_inv\_eq}]
+For all bytes $a,b$, \texttt{gf.mul a b} $=$ \lean{ok} $(\mathit{mulSpec}\ a\ b)$
+and \texttt{gf.inv a} $=$ \lean{ok} $(\mathit{invSpec}\ a)$.
+\end{theorem}
+
+\begin{theorem}[\texttt{GFCheck}]
+With XOR as addition, $\mathit{mulSpec}$ is commutative and associative,
+distributes over XOR, has $1$ as identity and $0$ as absorbing element;
+$\mathit{invSpec}$ inverts every non-zero byte, fixes $0$ and $1$, and is an
+involution.
+\end{theorem}
+
+Both are proved by \lean{native\_decide}: Lean evaluates the decision
+procedure in compiled code over every case. That is 65{,}536 cases for the
+first theorem and up to $2^{24}$ triples for associativity and distributivity.
+It takes about 37 and 54 seconds respectively. The price is trust in Lean's
+compiler for these facts: each such theorem adds one named axiom, stating that
+the compiled check returned \lean{true}.
+
+\begin{corollary}[\lean{GF8.field}]
+$\mathrm{GF8}$, a byte under XOR, $\mathit{mulSpec}$ and $\mathit{invSpec}$
+(with characteristic-2 casts $n \mapsto n \bmod 2$), is an instance of
+\lean{Lean.Grind.Field}.
+\end{corollary}
+
+So every theorem of Part~II, all stated for an arbitrary field, holds for
+the bytes the code computes with. This also settles, by computation, that
+\texttt{0x11d} defines a field.
+
+\section{Polynomials and interpolation}\label{sec:codepoly}
+
+\begin{theorem}[\lean{eval\_spec}]
+For every slice $c$ and byte $x$, \texttt{poly::eval}$(c, x)$ succeeds with a
+value $v$ such that
+\[
+  \mathit{toGF}(v) = \mathit{horner}\bigl(\mathit{gfList}(c), \mathit{toGF}(x)\bigr).
+\]
+\end{theorem}
+
+\begin{proof}[Proof sketch]
+The loop runs from the top coefficient down, $\mathit{acc} \leftarrow
+\mathit{acc}\cdot x + c_{i-1}$. Its invariant is that from position $i$
+the result is $\mathit{horner}(c_{<i}, x) + x^i \cdot \mathit{acc}$. This
+follows from $\mathit{horner}(c_{<i+1}, x) = \mathit{horner}(c_{<i},
+x) + x^i c_i$ (\lean{horner\_take\_succ}).
+\end{proof}
+
+The code computes Lagrange interpolation in index form. \texttt{lagrange\_at}
+returns, for each point $k$,
+\[
+  b_k(x) = \prod_{m\ne k}(x - x_m)\cdot\Bigl(\prod_{m\ne k}(x_k - x_m)\Bigr)^{-1},
+\]
+with the products taken in index order (\lean{lagrange\_at\_spec}).
+\texttt{dot} is $\sum_k a_k b_k$ over the common length (\lean{dot\_spec}),
+and \texttt{interpolate\_at} is $\sum_k y_k b_k(x)$
+(\lean{interpolate\_at\_spec}). To connect this to \cref{thm:lagrange}, two
+lemmas are needed:
+\begin{itemize}[nosep]
+\item The index-ordered product over $m \ne k$ equals
+  $\lean{prodSub}$ over the list of points with entry $k$ removed
+  (\lean{prodRange\_full}).
+\item V2's recursive \lean{terms} unfolds to the same index-ordered sum
+  (\lean{terms\_eq}).
+\end{itemize}
+
+\begin{theorem}[\lean{interpolate\_correct}]
+If the points $x_0,\dots,x_{n-1}$ are distinct, and $y_k = f(x_k)$ for a
+polynomial $f$ with at most $n$ coefficients, then
+\texttt{interpolate\_at}$(xs, ys, x)$ succeeds with value $f(x)$.
+\end{theorem}
+
+This is the code-level version of erasure decoding (\cref{thm:erasure}): it
+is what rebuilds a printed block from any $k$ good lines.
+
+\section{Sharing}\label{sec:codeshare}
+
+\begin{theorem}[\lean{share\_at\_spec}]
+If \texttt{coeffs} has $|\texttt{secret}|\cdot m$ bytes, then
+\texttt{share\_at}$(\texttt{secret}, \texttt{coeffs}, m, x)$ succeeds, and its
+byte $k$ is $\lean{shareAt}(s_k, c_k, x) = s_k + c_{k,1}x + \dots +
+c_{k,m}x^m$. Here $c_k$ is row $k$ of the coefficients,
+$\texttt{coeffs}[km \ldots (k+1)m]$.
+\end{theorem}
+
+\begin{theorem}[\lean{recover\_correct}, \lean{recover\_shares}]
+Let the points $x_0,\dots,x_{n-1}$ be distinct, and let byte $k$ of share $j$
+(at offset $j\cdot\mathit{width} + k$) be $\lean{shareAt}(s_k, c_k, x_j)$
+with $m+1 \le n$. Then \texttt{recover} succeeds and returns $s$.
+\end{theorem}
+
+\begin{proof}[Proof sketch]
+For each byte, \texttt{recover} gathers column $k$ and takes its dot product
+with the basis values at $0$. This is the index-form Lagrange sum at $0$
+through the points of $f_k = (s_k, c_{k,1}, \dots, c_{k,m})$. That equals
+$f_k(0) = s_k$, by the lemma behind \lean{interpolate\_correct}
+(\lean{lagrange\_sum\_correct}). The loop that wipes each gathered column
+is shown to succeed. Its effect on memory is invisible to the functional
+model, which is why the zeroization itself isn't part of the guarantee.
+\end{proof}
+
+\begin{theorem}[\lean{combine\_spec}, \lean{last\_share\_spec}, \lean{xor\_round\_trip}]
+\texttt{combine} returns, byte by byte, the XOR of all whole shares, and
+\texttt{last\_share} returns the secret XORed with all random shares. So
+\texttt{combine} applied to the random shares followed by
+\texttt{last\_share}'s output returns the secret (every random byte appears
+twice, and $a \oplus a = 0$).
+\end{theorem}
+
+Together with Part~II, these give the secrecy results for the shares the
+code actually produces. \texttt{share\_at} computes exactly the shares that
+\lean{shamir\_key\_perfect} is about, and \texttt{last\_share} exactly the
+shares of \lean{xor\_key\_perfect}, for uniformly random coefficients and
+random shares (\lean{GF8.shamir\_key\_perfect} instantiates the theorem at
+$\mathrm{GF8}$).
+
+\section{Berlekamp--Welch}\label{sec:codebw}
+
+\begin{theorem}[\lean{disagreements\_spec}]
+\texttt{disagreements}$(f, xs, ys)$ succeeds and equals V2's
+\lean{disagreements}, the number of points where $f(x_j) \ne y_j$.
+\end{theorem}
+
+\begin{theorem}[\lean{bw\_sound}, \lean{berlekamp\_welch\_correct}]
+If \texttt{berlekamp\_welch}$(xs, ys, k)$ $=$ \lean{ok} $(\texttt{some } f)$,
+then $f$ has at most $k$ coefficients and disagrees with at most
+$\lfloor (n-k)/2\rfloor$ values. Consequently, if the points are distinct and
+the original polynomial $c$ (at most $k$ coefficients) is wrong at no more
+than $\lfloor (n-k)/2\rfloor$ values, then $f = c$ as functions.
+\end{theorem}
+
+\begin{proof}[Proof sketch]
+The first part goes backwards from the result. Inverting each monadic bind,
+the code returns \texttt{some f} only after its own length and
+disagreement checks have passed, and \lean{disagreements\_spec} turns the
+second check into V2's count. The second part is
+\cref{cor:bw}.
+\end{proof}
+
+This is a \emph{partial} correctness result: it says that any answer returned
+is right, not that an answer is always found within the error bound. The
+Gaussian elimination and the exact polynomial division are not proved, so
+whether they succeed is left to the tests in \texttt{core/src/poly.rs},
+which decode up to the error bound for a range of sizes. If the
+decoder found nothing, the program would report the block or the shares as
+unrecoverable rather than return wrong data.
 
 \section{What is trusted}\label{sec:trust2}
 
-\paragraph{Checked by Lean.} Every theorem in Parts~I and~II, with only the
-standard axioms. Lean's kernel checks each proof independently of the tactics
-that produced it.
+\paragraph{Checked by Lean's kernel.} Every theorem in Parts~I and~II, with
+only the standard axioms. In Part~III, everything except the eleven
+exhaustive checks of \cref{sec:codegf}.
+
+\paragraph{Checked by compiled code.} The eleven \lean{native\_decide}
+theorems: the field laws of $\GF{2^8}$ and the agreement of the translated
+\texttt{gf.mul} and \texttt{gf.inv} with their Lean copies. These trust the
+Lean compiler and its runtime in addition to the kernel. A kernel-checked
+algebraic proof, showing that $\mathit{mulSpec}$ is multiplication in
+$\GF{2}[x]/(x^8+x^4+x^3+x^2+1)$ and that the polynomial is irreducible, would
+replace them without changing any theorem that uses them.
 
 \paragraph{The Aeneas translation.} Aeneas's foundations are partly proved
 \cite{ho-icfp24}. On paper, LLBC is shown to be a correct view of a
@@ -699,11 +852,12 @@ traditional low-level pointer model, and Aeneas's symbolic execution is shown
 to be a sound borrow-checker for it. The step from LLBC to Lean is not
 proved; that paper leaves its correctness to future work. Charon (and through
 it the Rust compiler's front end), the Aeneas implementation and its Lean
-models of \texttt{u8}, \texttt{usize} and \texttt{Vec} are trusted. So
-theorems about the extracted code are theorems about Aeneas's model of it.
-Aeneas is used at scale, including for Microsoft's SymCrypt and Signal's
-libsignal, and the extracted functions can also be run on the Rust tests'
-vectors as a cross-check.
+models of \texttt{u8}, \texttt{usize}, slices and \texttt{Vec} are trusted.
+So Part~III's theorems are about Aeneas's model of the code. As a spot check,
+the translated functions run in Lean give the same results as the Rust (for
+example \texttt{gf.mul 0x53 0xca = 0x8f}). Rerunning \texttt{extract.sh}
+after a change to the Rust shows, as a diff of the checked-in translation,
+whether the proofs need updating.
 
 \paragraph{Compared with Verus.} Verus \cite{verus} checks annotated Rust
 source directly, and the same file is compiled with the proofs erased, so no
@@ -711,20 +865,24 @@ translated model exists. Its formal results are about its type system (the
 ghost-code discipline). The encoding of executable Rust into SMT queries is
 not proved, and the SMT solver, which produces no checkable proof, is
 trusted. Aeneas was chosen here because the Part~I and~II theorems are in Lean
-and can be reused directly, and because Lean's kernel checks every proof.
+and are reused directly, and because Lean's kernel checks the proofs.
 
 \paragraph{Not covered at all.}
 \begin{itemize}[nosep]
 \item AES-256, SHA-512 and HMAC-SHA-512 (from the RustCrypto crates), and the
   file's authenticity, which rests on HMAC's security, a computational
   assumption.
-\item The quality of the randomness (read from \texttt{/dev/urandom}).
-\item The page format: parsing, the 20-bit line checksums (a damaged line
-  passes with probability about $2^{-20}$, which \cref{cor:bw} and the MAC
-  cover), I/O and the command line.
-\item That \texttt{0x11d} defines a field (standard; checked exhaustively by
-  the tests), and that the line positions $0,\dots,k+P-1$ are distinct field
-  elements (immediate, since $k+P\le255$).
+\item The quality of the randomness (read from \texttt{/dev/urandom}), and
+  that the code draws coefficients and random shares uniformly and
+  independently, as the secrecy theorems assume.
+\item The code outside \texttt{keyshare-core}: the page format and its
+  parsing, the 20-bit line checksums (a damaged line passes with probability
+  about $2^{-20}$, which \cref{cor:bw} and the MAC cover), choosing which
+  lines or shares to pass to the core functions, I/O and the command line.
+\item That the Berlekamp--Welch decoder always finds an answer within the
+  error bound (see \cref{sec:codebw}).
+\item Zeroization of secrets in memory, which the functional model can't
+  express.
 \item \Cref{lem:dist}, the bridge from bijections to probabilities.
 \end{itemize}
 
@@ -833,6 +991,59 @@ theorem xor_perfect (n : Nat) (cs : List Nat) (i : Nat)
     PerfectlySecret (fun (s : F) (r : XorRand F n) => xorView cs s r.1)
 \end{Verbatim}
 
+\subsection{Part III (\texttt{proofs/aeneas/CodeProofs})}
+
+The functions named \texttt{keyshare\_core.*} are Aeneas's translations;
+\lean{toGF} reads a byte as an element of $\mathrm{GF8}$, and \lean{gfList} a
+list of bytes.
+
+\begin{Verbatim}
+theorem gf_mul_eq (a b : U8) :
+    keyshare_core.gf.mul a b = .ok (toU8 (mulSpec (ofU8 a) (ofU8 b)))
+
+instance GF8.field : Lean.Grind.Field GF8
+
+theorem eval_spec (c : Slice U8) (x : U8) :
+    keyshare_core.poly.eval c x ⦃ v =>
+      toGF v = horner (gfList c.val) (toGF x) ⦄
+
+theorem interpolate_correct (xs ys : Slice U8) (x : U8) (f : List GF8)
+    (hlen : xs.length = ys.length) (hnd : (gfList xs.val).Nodup)
+    (hf : f.length ≤ xs.length)
+    (hpts : ∀ k < xs.length,
+      horner f ((gfList xs.val).getD k 0) = (gfList ys.val).getD k 0) :
+    keyshare_core.poly.interpolate_at xs ys x ⦃ v =>
+      toGF v = horner f (toGF x) ⦄
+
+theorem share_at_spec (secret coeffs : Slice U8) (m : Usize) (x : U8)
+    (hc : coeffs.length = secret.length * m.val) :
+    keyshare_core.shamir.share_at secret coeffs m x ⦃ out =>
+      out.length = secret.length ∧ ∀ k < secret.length,
+        toGF (out.val.getD k 0#u8) =
+          shareAt ((gfList secret.val).getD k 0)
+            (coeffRow (gfList coeffs.val) m.val k) (toGF x) ⦄
+
+theorem recover_shares (xs ys : Slice U8) (width : Usize)
+    (S C : List GF8) (m : Nat)
+    (hy : xs.length * width.val ≤ ys.length)
+    (hnd : (gfList xs.val).Nodup) (hm : m + 1 ≤ xs.length)
+    (hC : width.val * m ≤ C.length)
+    (hshares : ∀ k < width.val, ∀ j < xs.length,
+      (gfList ys.val).getD (j * width.val + k) 0 =
+        shareAt (S.getD k 0) (coeffRow C m k) ((gfList xs.val).getD j 0)) :
+    keyshare_core.shamir.recover xs ys width ⦃ out =>
+      out.length = width.val ∧ ∀ k < width.val,
+        toGF (out.val.getD k 0#u8) = S.getD k 0 ⦄
+
+theorem berlekamp_welch_correct (xs ys : Slice U8) (k : Usize)
+    (f : alloc.vec.Vec U8) (c : List GF8)
+    (hnd : (gfList xs.val).Nodup) (hlen : ys.length = xs.length)
+    (hk : k.val ≤ xs.length) (hc : c.length ≤ k.val)
+    (herr : disagreements c (pts xs ys) ≤ (xs.length - k.val) / 2)
+    (H : keyshare_core.poly.berlekamp_welch xs ys k = .ok (some f)) :
+    ∀ z, horner (gfList f.val) z = horner c z
+\end{Verbatim}
+
 \noindent
 To check the proofs: install Lean~4.28 (\texttt{elan} reads
 \texttt{proofs/lean-toolchain}) and run \texttt{lake build} in
@@ -842,5 +1053,8 @@ To check the proofs: install Lean~4.28 (\texttt{elan} reads
 import V2
 #print axioms KeyshareV2.erasure_decode
 \end{Verbatim}
+For Part~III, follow \texttt{proofs/README.md}: build Charon and Aeneas at
+the pinned commits, run \texttt{extract.sh}, then \texttt{lake exe cache get}
+and \texttt{lake build} in \texttt{proofs/aeneas}.
 
 \end{document}
