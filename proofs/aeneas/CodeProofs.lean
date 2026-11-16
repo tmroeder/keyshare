@@ -1,9 +1,15 @@
 /-
-  Theorems about the keyshare-core Rust code, as translated by Aeneas.
-  Done: CodeProofs/GF.lean (gf.mul and gf.inv). Planned next (see
-  ../README.md): a Lean.Grind.Field instance on bytes from GFCheck; poly.eval
-  is horner; lagrange_at is the Lagrange formula; share_at/recover and the XOR
-  functions match their specs; Berlekamp-Welch's output satisfies the check.
+  Theorems about the keyshare-core Rust code, as translated by Aeneas
+  (KeyshareCore). Every function in the crate is covered:
+
+  * GF        gf.mul, gf.inv never fail and equal GFSpec (native_decide).
+  * Field     GF8 (bytes with XOR, mulSpec, invSpec) is a Lean.Grind.Field.
+  * Poly      poly.eval is Horner evaluation.
+  * Lagrange  poly.dot, poly.lagrange_at, poly.interpolate_at (index form).
+  * Bridge    interpolate_correct: interpolation returns f(x), via V2.
+  * Shamir    share_at_spec, recover_correct, recover_shares.
+  * Xor       last_share_spec, combine_spec, xor_round_trip.
+  * BW        disagreements_spec, bw_sound, berlekamp_welch_correct.
 -/
 import KeyshareCore
 import V2
@@ -14,3 +20,4 @@ import CodeProofs.Lagrange
 import CodeProofs.Bridge
 import CodeProofs.Shamir
 import CodeProofs.Xor
+import CodeProofs.BW

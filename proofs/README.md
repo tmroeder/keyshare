@@ -68,27 +68,44 @@ assumption), file formats, I/O and the CLI.
 `../core` (the `keyshare-core` crate) holds all the arithmetic: GF(2^8),
 polynomials, Berlekamp–Welch, and the Shamir and XOR share computations. It
 has no dependencies and is written in the subset of Rust that Aeneas
-translates: plain loops and indexing; no closures, iterator chains, `?`, trait
-objects or hash maps. The main crate calls it for all of this math.
+translates. `./extract.sh` translates it to Lean (`KeyshareCore/`, checked
+in), and `CodeProofs/` proves, about that translation:
 
-Steps (on a machine with normal internet access):
+| Theorem | Says |
+|---|---|
+| `gf_mul_eq`, `gf_inv_eq` | `gf::mul`, `gf::inv` never fail and are GF(2^8) multiplication and inversion |
+| `GF8.field` | bytes with these operations form a field, so every V2 theorem applies to them |
+| `eval_spec` | `poly::eval` is Horner evaluation |
+| `interpolate_correct` | `poly::interpolate_at` returns f(x) for distinct points on a polynomial f of degree < n |
+| `share_at_spec` | `shamir::share_at` returns each secret byte's Shamir share |
+| `recover_shares` | `shamir::recover` on Shamir shares from ≥ m + 1 distinct points returns the secret |
+| `combine_spec`, `last_share_spec`, `xor_round_trip` | XOR sharing: `combine` over the random shares and `last_share`'s output returns the secret |
+| `berlekamp_welch_correct` | whenever `poly::berlekamp_welch` returns a polynomial, it is the original, if at most (n − k)/2 values are wrong |
 
-1. Get Charon and Aeneas at the pinned revision. With
-   [Nix](https://nixos.org/download/):
-   ```
-   cd proofs/aeneas
-   nix build github:AeneasVerif/aeneas/0d21a9ec7bbbb110110cacc14464a47fd71c8705 -o .aeneas
-   ```
-   (Without Nix: clone Aeneas at that revision, install OCaml 5 with opam,
-   then `make setup-charon && make`, and set `AENEAS_BIN` to its `bin`.)
-2. `./extract.sh`: writes the translated code to `KeyshareCore/`.
-3. `lake exe cache get` (downloads prebuilt Mathlib), then `lake build`.
-4. Write the theorems listed in `CodeProofs.lean`. Each states that an
-   extracted function computes its V2 counterpart, so the V2 theorems apply
-   to the code.
+Every function returns `ok` under the stated preconditions, so these also
+rule out panics and integer overflow. `berlekamp_welch_correct` is the one
+partial result: it says what a returned answer must be, not that one is
+always returned (the tests cover that; if it returned nothing, the program
+would report the block or shares as unrecoverable).
 
-A cheap first check after step 3: evaluate the extracted functions on the
-Rust tests' vectors with `#eval` (for example, `gf.mul 0x80 2 = 0x1d`).
+**Trust.** Besides Lean's standard axioms, these theorems use eleven
+`native_decide` checks (`GFCheck/`, `CodeProofs/GF.lean`): the field laws of
+GF(2^8) over all bytes (associativity and distributivity over all 2^24
+triples) and the agreement of the extracted `gf.mul`/`gf.inv` with a plain
+Lean model over all inputs. `native_decide` trusts the Lean compiler for
+these facts; each adds one named axiom (`#print axioms` lists them). They
+take about 1.5 minutes. Replacing them with a kernel-checked algebraic
+proof would not change any theorem that uses them.
+
+To rebuild (Charon, Aeneas and Mathlib needed):
+1. Build Charon and Aeneas at the commits pinned in `lakefile.toml` and
+   Aeneas's `charon-pin` (OCaml 5 with opam, rustup; `make setup-charon` and
+   `make` in Aeneas, using GNU make on macOS), or with Nix:
+   `nix build github:AeneasVerif/aeneas/0d21a9ec7bbbb110110cacc14464a47fd71c8705 -o .aeneas`.
+2. Put `charon`, `charon-driver` and `aeneas` in `.aeneas/bin` (or set
+   `AENEAS_BIN`), then `./extract.sh`. The output should match
+   `KeyshareCore/`; a diff means the Rust changed and the proofs need updating.
+3. `lake exe cache get`, then `lake build`.
 
 ### How much to trust Aeneas
 
