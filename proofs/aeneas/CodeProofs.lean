@@ -13,3 +13,4 @@ import CodeProofs.Poly
 import CodeProofs.Lagrange
 import CodeProofs.Bridge
 import CodeProofs.Shamir
+import CodeProofs.Xor
