@@ -12,3 +12,4 @@ import CodeProofs.Field
 import CodeProofs.Poly
 import CodeProofs.Lagrange
 import CodeProofs.Bridge
+import CodeProofs.Shamir

@@ -89,6 +89,33 @@ theorem terms_eq : ∀ (X Y pre : List GF8) (z : GF8), X.length = Y.length →
 
 theorem gfList_length (l : List U8) : (gfList l).length = l.length := by simp [gfList]
 
+/-- **The code's Lagrange sum interpolates.** For distinct points `X`, values
+`Y` of a polynomial `f` with at most `X.length` coefficients, the index-form
+sum that the code computes equals `f(z)`. -/
+theorem lagrange_sum_correct (X Y f : List GF8) (z : GF8) (hlen : X.length = Y.length)
+    (hnd : X.Nodup) (hf : f.length ≤ X.length)
+    (hpts : ∀ k < X.length, horner f (X.getD k 0) = Y.getD k 0) :
+    dotRange Y ((List.range X.length).map (basis X z X.length)) 0 X.length = horner f z := by
+  have hb : (List.range X.length).map (basis X z X.length) =
+      (List.range X.length).map (fun k =>
+        lterm (([] ++ X).eraseIdx (([] : List GF8).length + k)) (X.getD k 0) z) := by
+    apply List.map_congr_left; intro k _
+    simp only [basis, lterm, List.nil_append, List.length_nil, Nat.zero_add]
+    rw [prodRange_full, prodRange_full]
+  rw [hb, ← terms_eq X Y [] z hlen]
+  show lagrange (X.zip Y) z = horner f z
+  apply lagrange_correct (X.zip Y) f
+  · rw [List.map_fst_zip (by omega)]; exact hnd
+  · simp [List.length_zip]; omega
+  · intro p hp
+    obtain ⟨k, hk, rfl⟩ := List.mem_iff_getElem.mp hp
+    simp only [List.getElem_zip]
+    have hk' : k < X.length := by simp [List.length_zip] at hk; omega
+    have := hpts k hk'
+    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega), Option.getD_some,
+      List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega), Option.getD_some] at this
+    exact this
+
 /-- **`poly::interpolate_at` interpolates correctly.** If the points `xs` are
 distinct and `ys` are the values at them of a polynomial `f` with at most
 `xs.length` coefficients, the extracted code returns `f(x)` (and never fails). -/
@@ -98,30 +125,10 @@ theorem interpolate_correct (xs ys : Slice U8) (x : U8) (f : List GF8)
       horner f ((gfList xs.val).getD k 0) = (gfList ys.val).getD k 0) :
     keyshare_core.poly.interpolate_at xs ys x ⦃ v => toGF v = horner f (toGF x) ⦄ := by
   step with interpolate_at_spec xs ys x as ⟨v, hv⟩
-  set X := gfList xs.val
-  set Y := gfList ys.val
-  have hX : X.length = xs.length := gfList_length _
-  have hY : Y.length = ys.length := gfList_length _
-  have hmin : min ys.length xs.length = X.length := by omega
-  rw [hv, hmin]
-  have hb : (List.range xs.length).map (basis X (toGF x) xs.length) =
-      (List.range X.length).map (fun k =>
-        lterm (([] ++ X).eraseIdx (([] : List GF8).length + k)) (X.getD k 0) (toGF x)) := by
-    rw [hX]; apply List.map_congr_left; intro k _
-    simp only [basis, lterm, List.nil_append, List.length_nil, Nat.zero_add]
-    rw [← hX, prodRange_full, prodRange_full]
-  rw [hb, ← terms_eq X Y [] (toGF x) (by omega)]
-  show lagrange (X.zip Y) (toGF x) = horner f (toGF x)
-  apply lagrange_correct (X.zip Y) f
-  · rw [List.map_fst_zip (by omega)]; exact hnd
-  · simp [List.length_zip]; omega
-  · intro p hp
-    obtain ⟨k, hk, rfl⟩ := List.mem_iff_getElem.mp hp
-    simp only [List.getElem_zip]
-    have hk' : k < xs.length := by simp [List.length_zip] at hk; omega
-    have := hpts k hk'
-    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega), Option.getD_some,
-      List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega), Option.getD_some] at this
-    exact this
+  have hX : (gfList xs.val).length = xs.length := gfList_length _
+  have hmin : min ys.length xs.length = xs.length := by omega
+  rw [hv, hmin, ← hX]
+  exact lagrange_sum_correct _ _ f _ (by simp [gfList_length]; omega) hnd (by omega)
+    (by rw [hX]; exact hpts)
 
 end KeyshareCode
