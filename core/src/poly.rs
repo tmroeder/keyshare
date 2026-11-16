@@ -68,52 +68,80 @@ pub fn interpolate_at(xs: &[u8], ys: &[u8], x: u8) -> u8 {
     dot(ys, &l)
 }
 
-/// Solves `m · v = rhs` over GF(2^8) by Gaussian elimination, where `m` has
-/// `rows` rows and `cols` columns stored row-major. Returns some solution
+/// Swaps rows `a` and `b` of the row-major matrix `m` with `cols` columns.
+fn swap_rows(m: &mut [u8], cols: usize, a: usize, b: usize) {
+    let mut k = 0;
+    while k < cols {
+        let t = m[a * cols + k];
+        m[a * cols + k] = m[b * cols + k];
+        m[b * cols + k] = t;
+        k += 1;
+    }
+}
+
+/// Multiplies row `r` of `m` by `f`.
+fn scale_row(m: &mut [u8], cols: usize, r: usize, f: u8) {
+    let mut k = 0;
+    while k < cols {
+        m[r * cols + k] = mul(m[r * cols + k], f);
+        k += 1;
+    }
+}
+
+/// Adds `f` times row `r` to row `i` (in characteristic 2, adding is
+/// subtracting).
+fn add_row_multiple(m: &mut [u8], cols: usize, i: usize, r: usize, f: u8) {
+    let mut k = 0;
+    while k < cols {
+        m[i * cols + k] ^= mul(f, m[r * cols + k]);
+        k += 1;
+    }
+}
+
+/// The first row at or after `r` with a non-zero entry in column `c`, or
+/// `rows` if there is none.
+fn find_pivot(m: &[u8], rows: usize, cols: usize, r: usize, c: usize) -> usize {
+    let mut p = r;
+    while p < rows && m[p * cols + c] == 0 {
+        p += 1;
+    }
+    p
+}
+
+/// Clears column `c` in every row except the pivot row `r` (whose entry in
+/// column `c` is 1), updating `rhs` to match.
+fn eliminate_column(m: &mut [u8], rhs: &mut [u8], rows: usize, cols: usize, r: usize, c: usize) {
+    let mut i = 0;
+    while i < rows {
+        let f = m[i * cols + c];
+        if i != r && f != 0 {
+            add_row_multiple(m, cols, i, r, f);
+            rhs[i] ^= mul(f, rhs[r]);
+        }
+        i += 1;
+    }
+}
+
+/// Solves `m · v = rhs` over GF(2^8) by Gauss–Jordan elimination, where `m`
+/// has `rows` rows and `cols` columns stored row-major. Returns some solution
 /// (free variables set to 0), or `None` if the system is inconsistent.
 fn solve(m: &mut [u8], rhs: &mut [u8], rows: usize, cols: usize) -> Option<Vec<u8>> {
     let mut pivots: Vec<usize> = Vec::new();
     let mut r = 0;
     let mut c = 0;
     while c < cols && r < rows {
-        // Find a pivot row for column c.
-        let mut p = r;
-        while p < rows && m[p * cols + c] == 0 {
-            p += 1;
-        }
+        let p = find_pivot(m, rows, cols, r, c);
         if p < rows {
             if p != r {
-                let mut k = 0;
-                while k < cols {
-                    let t = m[p * cols + k];
-                    m[p * cols + k] = m[r * cols + k];
-                    m[r * cols + k] = t;
-                    k += 1;
-                }
+                swap_rows(m, cols, p, r);
                 let t = rhs[p];
                 rhs[p] = rhs[r];
                 rhs[r] = t;
             }
             let iv = inv(m[r * cols + c]);
-            let mut k = 0;
-            while k < cols {
-                m[r * cols + k] = mul(m[r * cols + k], iv);
-                k += 1;
-            }
+            scale_row(m, cols, r, iv);
             rhs[r] = mul(rhs[r], iv);
-            let mut i = 0;
-            while i < rows {
-                let f = m[i * cols + c];
-                if i != r && f != 0 {
-                    let mut k = 0;
-                    while k < cols {
-                        m[i * cols + k] ^= mul(f, m[r * cols + k]);
-                        k += 1;
-                    }
-                    rhs[i] ^= mul(f, rhs[r]);
-                }
-                i += 1;
-            }
+            eliminate_column(m, rhs, rows, cols, r, c);
             pivots.push(c);
             r += 1;
         }
