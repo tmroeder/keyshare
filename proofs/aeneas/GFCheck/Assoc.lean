@@ -11,3 +11,5 @@ theorem mulSpec_assoc : ∀ a b c : UInt8,
     mulSpec (mulSpec a b) c = mulSpec a (mulSpec b c) := by native_decide
 theorem mulSpec_distrib : ∀ a b c : UInt8,
     mulSpec a (b ^^^ c) = mulSpec a b ^^^ mulSpec a c := by native_decide
+theorem invSpec_one : invSpec 1 = 1 := by native_decide
+theorem invSpec_invSpec : ∀ a : UInt8, invSpec (invSpec a) = a := by native_decide
