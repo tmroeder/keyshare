@@ -81,6 +81,26 @@ in), and `CodeProofs/` proves, about that translation:
 | `recover_shares` | `shamir::recover` on Shamir shares from ≥ m + 1 distinct points returns the secret |
 | `combine_spec`, `last_share_spec`, `xor_round_trip` | XOR sharing: `combine` over the random shares and `last_share`'s output returns the secret |
 | `berlekamp_welch_correct` | whenever `poly::berlekamp_welch` returns a polynomial, it is the original, if at most (n − k)/2 values are wrong |
+| `share_at_perfect`, `share_at_same_distribution` | a coalition of ≤ m parties at non-zero points, viewing the extracted `share_at`'s outputs, sees the same distribution of views for every secret, when the flat coefficient bytes are uniform |
+| `last_share_perfect`, `last_share_same_distribution` | the same for XOR: a coalition missing any share, viewing the random shares and the extracted `last_share`'s output |
+
+The last two are in the `Security` library (`CodeProofs/Security.lean`,
+which uses Mathlib's finite sets). They join the code theorems to the V1/V2
+secrecy theorems. Perfect secrecy transfers along the bijections between the
+code's flat random bytes and the math's per-byte coefficient lists, and
+between bytes and `GF8`. The paper's Lemma 3 (bijections give equal
+distributions) is proved there as `PerfectlySecret.card_eq` and
+`PerfectlySecret.prob_eq`.
+
+What the secrecy theorems still assume, outside the proofs:
+* **Uniform randomness.** The main crate fills the coefficient buffer (and
+  the random XOR shares) from `/dev/urandom`.
+* **The main crate's glue.** `split_shamir` calls `share_at` for
+  x = 1, …, n (non-zero, since n ≤ 255) and prefixes a header, and
+  `split_xor` hands out the random rows and `last_share`'s output. That
+  code is short and tested, but not translated or proved.
+* The Aeneas translation, the `native_decide` checks, and what the model
+  can't see: timing and memory.
 
 Every function returns `ok` under the stated preconditions, so these also
 rule out panics and integer overflow. `berlekamp_welch_correct` is the one

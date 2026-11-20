@@ -10,6 +10,10 @@
   * Shamir    share_at_spec, recover_correct, recover_shares.
   * Xor       last_share_spec, combine_spec, xor_round_trip.
   * BW        disagreements_spec, bw_sound, berlekamp_welch_correct.
+
+  CodeProofs/Security (library `Security`, uses Mathlib) joins these to the
+  secrecy theorems: share_at_perfect, last_share_perfect, and the
+  equal-distribution corollaries.
 -/
 import KeyshareCore
 import V2

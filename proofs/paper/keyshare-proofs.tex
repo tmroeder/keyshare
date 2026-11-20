@@ -30,7 +30,7 @@
 
 \title{Secret Sharing and Error Correction in \texttt{keyshare}:\\ What the Lean Proofs Establish}
 \author{}
-\date{16 November 2026}
+\date{19 November 2026}
 
 \begin{document}
 \maketitle
@@ -99,6 +99,8 @@ Bytes form a field & \lean{GF8.field} & \ref{sec:codegf} \\
 \texttt{shamir::recover} returns the secret & \lean{recover\_shares} & \ref{sec:codeshare} \\
 XOR sharing round-trips & \lean{xor\_round\_trip} & \ref{sec:codeshare} \\
 \texttt{poly::berlekamp\_welch}'s answers are right & \lean{berlekamp\_welch\_correct} & \ref{sec:codebw} \\
+The code's Shamir shares are perfectly secret & \lean{share\_at\_same\_distribution} & \ref{sec:codesec} \\
+The code's XOR shares are perfectly secret & \lean{last\_share\_same\_distribution} & \ref{sec:codesec} \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -185,9 +187,9 @@ $s$, which is independence.
 The converse holds as well: if every $s$ has the same preimage counts, one can
 build $\sigma$ by matching preimages. So \cref{def:ps} is exactly perfect
 secrecy for uniformly random choices. \Cref{lem:dist} is the standard bridge
-from the combinatorial statement to probability. It is not itself formalized,
-because Lean's core library has no probability theory. The Lean theorems state
-the bijection form.
+from the combinatorial statement to probability. Parts~I and~II state the bijection form, since
+Lean's core library has no finite-set counting. The lemma itself is proved in
+Part~III with Mathlib, in counting form (\lean{PerfectlySecret.card\_eq}).
 \end{remark}
 
 \section{Shamir sharing over any field is perfectly secret}\label{sec:shamir}
@@ -832,10 +834,80 @@ which decode up to the error bound for a range of sizes. If the
 decoder found nothing, the program would report the block or the shares as
 unrecoverable rather than return wrong data.
 
+\section{Secrecy of the code}\label{sec:codesec}
+
+The theorems so far say that the code computes the mathematical schemes, and
+Part~II says that those schemes are perfectly secret. This section joins the
+two into statements about the code's outputs themselves
+(\texttt{proofs/aeneas/CodeProofs/Security.lean}, using Mathlib's finite
+sets).
+
+The randomness is what the code consumes: a flat array of $L\cdot m$
+coefficient bytes for Shamir, and $\mathit{count}\cdot L$ random bytes for
+XOR (byte $b$ of random share $j$ at $jL + b$). The secret is a vector of
+$L$ bytes. The coalition's view is the list of byte strings it receives.
+For Shamir, that is the output of the extracted \texttt{share\_at} at each
+of its points. For XOR, it is the random rows it holds and, if it holds the
+last share, the extracted \texttt{last\_share}'s output.
+
+\begin{lemma}[\lean{PerfectlySecret.transport}, \lean{PerfectlySecret.of\_injective}]
+Perfect secrecy is preserved by relabeling the secret by any map,
+re-encoding the randomness by a bijection, and post-processing the view by
+any function. It is reflected by post-processing with an injective function.
+\end{lemma}
+
+Two bijections connect the code's randomness to the mathematics:
+\begin{itemize}[nosep]
+\item \lean{rowsEquiv} cuts the flat Shamir coefficients into rows of $m$
+  per secret byte;
+\item \lean{colEquiv} transposes the XOR random bytes into one column of
+  $\mathit{count}$ values per secret byte.
+\end{itemize}
+Bytes biject with $\mathrm{GF8}$ through $\mathit{toGF}$. The code views are
+then exactly the per-byte mathematical views of \cref{cor:bytewise} and
+\cref{thm:xor}, read point by point (\lean{codeView\_eq},
+\lean{codeXorView\_eq}). The proofs use \lean{share\_at\_spec} and
+\lean{last\_share\_spec}, and the fact that a satisfied total spec forces
+the computation to succeed.
+
+\begin{theorem}[\lean{share\_at\_perfect}, \lean{last\_share\_perfect}]
+For a coalition of at most $m$ parties at non-zero points, the view of the
+extracted \texttt{share\_at}'s outputs is perfectly secret, as a function of
+the secret and the flat coefficient bytes. For a coalition missing at least
+one of the $\mathit{count}+1$ XOR shares, the view of the random shares and
+the extracted \texttt{last\_share}'s output is perfectly secret, as a
+function of the secret and the random bytes.
+\end{theorem}
+
+\Cref{lem:dist} is also proved, in counting form
+(\lean{PerfectlySecret.card\_eq}): every view arises from exactly as many
+random choices under any two secrets. So, writing $\Pr_s[v]$ for the
+fraction of random choices that give view $v$ under secret $s$
+(\lean{viewProb}):
+
+\begin{corollary}[\lean{share\_at\_same\_distribution}, \lean{last\_share\_same\_distribution}]
+With uniformly random coefficient (or random-share) bytes, $\Pr_s[v] =
+\Pr_{s'}[v]$ for all secrets $s, s'$ and every view $v$: the shares the code
+produces tell such a coalition nothing about the secret.
+\end{corollary}
+
+These are as far as the proofs about \texttt{keyshare-core} can go. What is
+still assumed is outside it:
+\begin{itemize}[nosep]
+\item that the main crate fills these buffers uniformly at random (from
+  \texttt{/dev/urandom});
+\item that its short glue code calls \texttt{share\_at} at the non-zero
+  points $1, \dots, n$ and hands out the random rows and \texttt{last\_share}'s
+  output as the XOR shares;
+\item the Aeneas translation, the \lean{native\_decide} checks, and what the
+  model can't see (timing and memory).
+\end{itemize}
+
 \section{What is trusted}\label{sec:trust2}
 
 \paragraph{Checked by Lean's kernel.} Every theorem in Parts~I and~II, with
-only the standard axioms. In Part~III, everything except the eleven
+only the standard axioms (\cref{lem:dist} is also proved, in
+\cref{sec:codesec}). In Part~III, everything except the eleven
 exhaustive checks of \cref{sec:codegf}.
 
 \paragraph{Checked by compiled code.} The eleven \lean{native\_decide}
@@ -883,8 +955,11 @@ and are reused directly, and because Lean's kernel checks the proofs.
   error bound (see \cref{sec:codebw}).
 \item Zeroization of secrets in memory, which the functional model can't
   express.
-\item \Cref{lem:dist}, the bridge from bijections to probabilities.
+\item The main crate's glue around \texttt{share\_at} and \texttt{last\_share}
+  (\cref{sec:codesec}).
 \end{itemize}
+(\Cref{lem:dist} itself is now proved in Lean, in counting form; see
+\cref{sec:codesec}.)
 
 \begin{thebibliography}{9}
 \bibitem{ho-icfp22} S.~Ho and J.~Protzenko. \emph{Aeneas: Rust verification

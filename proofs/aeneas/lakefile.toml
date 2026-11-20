@@ -4,7 +4,7 @@
 # to Lean in KeyshareCore/. The toolchain and the Aeneas revision must match
 # (Aeneas pins its Lean version in backends/lean/lean-toolchain).
 name = "keyshare-code-proofs"
-defaultTargets = ["KeyshareCore", "CodeProofs"]
+defaultTargets = ["KeyshareCore", "CodeProofs", "Security"]
 
 [[require]]
 name = "aeneas"
@@ -33,3 +33,8 @@ precompileModules = true
 # Exhaustive checks of GFSpec over all bytes (native_decide).
 [[lean_lib]]
 name = "GFCheck"
+
+# Security of the code: CodeProofs joined with the secrecy theorems, with the
+# distribution statement (uses Mathlib's finite sets).
+[[lean_lib]]
+name = "Security"
