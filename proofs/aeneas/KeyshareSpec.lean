@@ -1,10 +1,11 @@
 /-
-  # What keyshare's secret sharing code is proved to do
+  # What keyshare's core code is proved to do
 
   This file and `KeyshareSpec/Defs.lean` are the parts to review. Each
-  theorem below is a statement about the Rust functions in
-  `core/src/sharing.rs`, as translated to Lean by Aeneas: `split_shamir`,
-  `split_xor` and `combine`. The proofs live elsewhere (`CodeProofs/`); Lean
+  theorem below is a statement about the Rust functions in `core/src/`, as
+  translated to Lean by Aeneas: `split_shamir`, `split_xor` and `combine`
+  (secret sharing), and `fec::encode` and `fec::decode` (the error-correcting
+  line code of the printed format). The proofs live elsewhere (`CodeProofs/`); Lean
   checks that they prove exactly these statements. At the end, the build
   fails if any of these theorems depends on an unproved assumption (`sorry`)
   or on any axiom other than Lean's three standard ones and the exhaustive
@@ -23,8 +24,9 @@
     check it over all 256 or 65536 or 16777216 byte combinations.
   * `Usize.max` is 2^64 - 1: keyshare runs on 64-bit targets.
   * The thin layer in `src/` that is not proved: reading `/dev/urandom` into
-    the randomness buffers (`src/sharing.rs`), file I/O, the printed format,
-    and the encryption of the file under the shared key.
+    the randomness buffers (`src/sharing.rs`), file I/O, the text of the
+    printed format (header, base32, line checksums: `src/armor.rs`), and the
+    encryption of the file under the shared key.
 -/
 import CodeProofs.Top
 import KeyshareSpec.Defs
@@ -188,6 +190,56 @@ theorem xor_secrecy_rng (L : Nat) (n : Usize) (J : List Nat) (hL : L ≤ Usize.m
         ν.adv (fun p => D p.1 (xorView L n J hL hR s₀ p.2)) :=
   KeyshareCode.simulate_le (KeyshareCode.xor_view_perfect L n J hL hR hn hsize hJ hmiss) ν D s₀
 
+/-! ## The error-correcting line code
+
+`fec::encode payload k p` writes the payload as lines of 20 bytes, in blocks
+of `k` data lines plus `p` parity lines (see `Defs.lean`). `fec::decode` takes
+all the lines and a flag per line saying whether it was read (lines whose
+checksum failed, or that were skipped, are not read).
+-/
+
+open keyshare_core.fec (encode decode)
+
+/-- **Missing lines are recovered.** With a valid layout, `encode` returns the
+lines; and if, in every block, at least as many lines were read as the block
+has data lines, and every read line is the line `encode` wrote (lines that
+were not read can hold anything), `decode` returns exactly the payload and
+reports no corrections. -/
+theorem fec_round_trip (payload : Slice U8) (k p : Usize)
+    (hlay : 0 < payload.length ∧ 0 < k.val ∧ k.val + p.val ≤ 255)
+    (hsize : 256 * (payload.length + 20) ≤ Usize.max) :
+    encode payload k p ⦃ r => ∃ lines, r = some lines ∧
+      lines.val.length = totalLines payload.length k.val p.val * 20 ∧
+      ∀ (recv : Slice U8) (present : Slice Bool),
+        recv.length = totalLines payload.length k.val p.val * 20 →
+        present.length = totalLines payload.length k.val p.val →
+        (∀ i < totalLines payload.length k.val p.val, present.val.getD i false = true →
+          lineAt recv.val i = lineAt lines.val i) →
+        (∀ b < numBlocks payload.length k.val,
+          blockData payload.length k.val b ≤ readIn present.val payload.length k.val p.val b) →
+        decode recv present (Slice.len payload) k p ⦃ res =>
+          ∃ d, res = .Ok d ∧ d.payload.val = payload.val ∧ d.corrected.val = [] ⦄ ⦄ :=
+  KeyshareCode.fec_round_trip_proof payload k p hlay hsize
+
+/-- **Wrong lines never give a wrong payload.** If, in every block, at most
+half the surplus of read lines (read lines minus data lines) differs from
+what `encode` wrote, then any payload `decode` returns is the original.
+
+(Wrong lines are ones whose 20-bit checksum matched by chance. Whether
+`decode` succeeds in that case depends on Berlekamp–Welch finding the
+polynomial, which is tested but not proved.) -/
+theorem fec_corrupted (payload : Slice U8) (k p : Usize)
+    (hlay : 0 < payload.length ∧ 0 < k.val ∧ k.val + p.val ≤ 255)
+    (hsize : 256 * (payload.length + 20) ≤ Usize.max) :
+    encode payload k p ⦃ r => ∃ lines, r = some lines ∧
+      ∀ (recv : Slice U8) (present : Slice Bool),
+        (∀ b < numBlocks payload.length k.val,
+          wrongLines lines.val recv.val present.val payload.length k.val p.val b ≤
+            (readIn present.val payload.length k.val p.val b - blockData payload.length k.val b) / 2) →
+        ∀ d, decode recv present (Slice.len payload) k p = ok (.Ok d) →
+          d.payload.val = payload.val ⦄ :=
+  KeyshareCode.fec_corrupted_proof payload k p hlay hsize
+
 end KeyshareSpec
 
 /-! ## Axiom check
@@ -221,4 +273,4 @@ elab "#assert_trusted " ids:ident* : command => do
 #assert_trusted KeyshareSpec.split_shamir_shape KeyshareSpec.shamir_round_trip
   KeyshareSpec.shamir_corrupted KeyshareSpec.shamir_secrecy KeyshareSpec.shamir_secrecy_rng
   KeyshareSpec.split_xor_shape KeyshareSpec.xor_round_trip KeyshareSpec.xor_secrecy
-  KeyshareSpec.xor_secrecy_rng
+  KeyshareSpec.xor_secrecy_rng KeyshareSpec.fec_round_trip KeyshareSpec.fec_corrupted

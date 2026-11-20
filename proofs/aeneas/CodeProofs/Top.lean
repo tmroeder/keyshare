@@ -2,7 +2,7 @@
   Proofs of the statements in `KeyshareSpec.lean`, from the code-level
   theorems about `split_*` (Split.lean) and `combine` (Combine.lean).
 -/
-import CodeProofs.Combine
+import CodeProofs.Fec
 import CodeProofs.RNG
 import KeyshareSpec.Defs
 
@@ -212,26 +212,6 @@ theorem shamir_round_trip_proof (secret coeffs : Slice U8) (t n : Usize)
   rw [hsv i hi', bytePoly, horner_cons_zero, gfList_getD_any]
 
 /-! ### Corrupted shares -/
-
-theorem colPts_eq_map (xs ys : List U8) (w i : Nat) :
-    colPts xs ys w i = (List.range xs.length).map
-      (fun q => ((gfList xs).getD q 0, (gfList ys).getD (q * w + i) 0)) := by
-  apply List.ext_getElem
-  · simp [colPts_length]
-  intro q h1 h2
-  have hq : q < xs.length := by simpa using h2
-  have ha : q < (gfList xs).length := by rw [gfList_length]; exact hq
-  have hb : q < (column (gfList ys) w i 0 xs.length).length := by rw [column_length]; omega
-  simp only [colPts, List.getElem_zip, List.getElem_map, List.getElem_range]
-  rw [← column_getD (gfList ys) w i xs.length q hq,
-    List.getD_eq_getElem _ _ ha, List.getD_eq_getElem _ _ hb]
-
-theorem disagreements_map (g : List GF8) (n : Nat) (h : Nat → GF8 × GF8) :
-    disagreements g ((List.range n).map h) =
-      (List.range n).countP (fun q => horner g (h q).1 != (h q).2) := by
-  unfold disagreements
-  rw [← List.countP_eq_length_filter, List.countP_map]
-  rfl
 
 /-- Only changed shares can disagree with the honest polynomial. -/
 theorem disagreements_le_changed (bytes : Slice U8) (lens : Slice Usize) (recv sent : List (List U8))
@@ -596,5 +576,69 @@ theorem split_xor_shape_proof (secret randoms : Slice U8) (n : Usize)
     | nil => simp at hl1
     | cons a rest => simp at hz ⊢; rw [hz]; rfl
   | Err e => exact hr
+
+/-! ### The line code -/
+
+theorem encLines_length (P : List U8) (bytes k p : Nat) (hk : 0 < k) :
+    (encLines P bytes k p).length = totalLines bytes k p * 20 := by
+  unfold encLines
+  rw [encBlocks_length P bytes k p hk _ le_rfl,
+    show min (numBlocks bytes k * k) (dataLines bytes) = dataLines bytes by
+      have := blocks_cover bytes k hk; omega]
+  rfl
+
+/-- **Erasures.** -/
+theorem fec_round_trip_proof (payload : Slice U8) (k p : Usize)
+    (hlay : 0 < payload.length ∧ 0 < k.val ∧ k.val + p.val ≤ 255)
+    (hsize : 256 * (payload.length + 20) ≤ Usize.max) :
+    keyshare_core.fec.encode payload k p ⦃ r => ∃ lines, r = some lines ∧
+      lines.val.length = totalLines payload.length k.val p.val * 20 ∧
+      ∀ (recv : Slice U8) (present : Slice Bool),
+        recv.length = totalLines payload.length k.val p.val * 20 →
+        present.length = totalLines payload.length k.val p.val →
+        (∀ i < totalLines payload.length k.val p.val, present.val.getD i false = true →
+          lineAt recv.val i = lineAt lines.val i) →
+        (∀ b < numBlocks payload.length k.val,
+          blockData payload.length k.val b ≤ readIn present.val payload.length k.val p.val b) →
+        keyshare_core.fec.decode recv present (Slice.len payload) k p ⦃ res =>
+          ∃ d, res = .Ok d ∧ d.payload.val = payload.val ∧ d.corrected.val = [] ⦄ ⦄ := by
+  apply WP.spec_mono (encode_spec payload k p hlay hsize)
+  rintro r ⟨lines, rfl, hl⟩
+  refine ⟨lines, rfl, by rw [hl, encLines_length _ _ _ _ hlay.2.1], ?_⟩
+  intro recv present hrl hpl hhon henough
+  have hbytes : (Slice.len payload).val = payload.length := by simp
+  apply decode_complete payload.val recv present (Slice.len payload) k p (by simp [Slice.length])
+    (by rw [hbytes]; exact hlay) (by rw [hbytes]; exact hsize) (by rw [hbytes]; exact hrl)
+    (by rw [hbytes]; exact hpl) ?_ (by rw [hbytes]; exact henough)
+  intro i hi hpr c hc
+  rw [hbytes] at hi
+  have := congrArg (fun l => l.getD c 0#u8) (hhon i hi hpr)
+  simp only [lineAt, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_range hc,
+    Option.map_some, Option.getD_some] at this
+  rw [List.getD_eq_getElem?_getD, this, ← List.getD_eq_getElem?_getD, hl, hbytes]
+
+/-- **Wrong lines.** -/
+theorem fec_corrupted_proof (payload : Slice U8) (k p : Usize)
+    (hlay : 0 < payload.length ∧ 0 < k.val ∧ k.val + p.val ≤ 255)
+    (hsize : 256 * (payload.length + 20) ≤ Usize.max) :
+    keyshare_core.fec.encode payload k p ⦃ r => ∃ lines, r = some lines ∧
+      ∀ (recv : Slice U8) (present : Slice Bool),
+        (∀ b < numBlocks payload.length k.val,
+          wrongLines lines.val recv.val present.val payload.length k.val p.val b ≤
+            (readIn present.val payload.length k.val p.val b - blockData payload.length k.val b) / 2) →
+        ∀ d, keyshare_core.fec.decode recv present (Slice.len payload) k p = ok (.Ok d) →
+          d.payload.val = payload.val ⦄ := by
+  apply WP.spec_mono (encode_spec payload k p hlay hsize)
+  rintro r ⟨lines, rfl, hl⟩
+  refine ⟨lines, rfl, ?_⟩
+  intro recv present hw d H
+  have hbytes : (Slice.len payload).val = payload.length := by simp
+  apply fec_decode_correct payload.val recv present (Slice.len payload) k p d (by simp [Slice.length])
+    (by rw [hbytes]; exact hsize) ?_ H
+  intro b hb
+  rw [hbytes] at hb ⊢
+  have := hw b hb
+  rw [hl] at this
+  exact this
 
 end KeyshareCode

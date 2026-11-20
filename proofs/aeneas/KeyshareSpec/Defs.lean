@@ -79,6 +79,43 @@ noncomputable def count {S R V : Type} [Fintype R] [DecidableEq V] (view : S →
     (s : S) (v : V) : Nat :=
   (Finset.univ.filter (fun r => view s r = v)).card
 
+/-! ## The printed line format
+
+A payload of `bytes` bytes is written as lines of 20 bytes (the last padded
+with zeros), grouped into blocks of `k` data lines, each followed by `p`
+parity lines. Line `q` of block `b` is line number `b · (k + p) + q`
+(counting from 0) of the whole file. All lines are given to `fec::decode`
+one after another in one byte list, with a flag per line saying whether it
+was read.
+-/
+
+/-- The number of data lines: `bytes / 20`, rounded up. -/
+def dataLines (bytes : Nat) : Nat := bytes / 20 + if bytes % 20 = 0 then 0 else 1
+
+/-- The number of blocks: `dataLines / k`, rounded up. -/
+def numBlocks (bytes k : Nat) : Nat :=
+  dataLines bytes / k + if dataLines bytes % k = 0 then 0 else 1
+
+/-- The number of data lines in block `b`: `k`, except in the last block. -/
+def blockData (bytes k b : Nat) : Nat := min k (dataLines bytes - b * k)
+
+/-- The number of lines in all. -/
+def totalLines (bytes k p : Nat) : Nat := dataLines bytes + numBlocks bytes k * p
+
+/-- Line `i` (its 20 bytes) of a list of lines. -/
+def lineAt (lines : List U8) (i : Nat) : List U8 :=
+  (List.range 20).map (fun c => lines.getD (i * 20 + c) 0#u8)
+
+/-- The number of lines of block `b` that were read. -/
+def readIn (present : List Bool) (bytes k p b : Nat) : Nat :=
+  ((List.range (blockData bytes k b + p)).filter (fun q => present.getD (b * (k + p) + q) false)).length
+
+/-- The number of lines of block `b` that were read but differ from the lines
+`sent`. -/
+def wrongLines (sent recv : List U8) (present : List Bool) (bytes k p b : Nat) : Nat :=
+  ((List.range (blockData bytes k b + p)).filter (fun q => present.getD (b * (k + p) + q) false &&
+    lineAt recv (b * (k + p) + q) != lineAt sent (b * (k + p) + q))).length
+
 /-! ## Probability, for a real random number generator -/
 
 /-- A probability distribution on a finite type: non-negative weights that

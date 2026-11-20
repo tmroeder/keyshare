@@ -65,10 +65,10 @@ assumption), file formats, I/O and the CLI.
 
 ## aeneas: proofs about the code
 
-**To review: `aeneas/KeyshareSpec.lean` and `aeneas/KeyshareSpec/Defs.lean`
-(about 300 lines together).** They state what the Rust sharing code does,
-in terms of the translated functions `split_shamir`, `split_xor` and
-`combine` themselves:
+**To review: `aeneas/KeyshareSpec.lean` and `aeneas/KeyshareSpec/Defs.lean`.**
+They state what the Rust core does, in terms of the translated functions
+themselves: `split_shamir`, `split_xor` and `combine` (secret sharing) and
+`fec::encode` and `fec::decode` (the printed format's line code):
 
 | Theorem | Says |
 |---|---|
@@ -77,13 +77,17 @@ in terms of the translated functions `split_shamir`, `split_xor` and
 | `shamir_corrupted` | with at most (k − t)/2 of k shares altered after the header, any secret `combine` returns is the right one |
 | `shamir_secrecy`, `xor_secrecy` | fewer than `t` shares (XOR: any set missing a share) have the same distribution of views for every secret, with uniform randomness |
 | `shamir_secrecy_rng`, `xor_secrecy_rng` | with a real generator, telling real shares from a dummy secret's is no easier than telling the generator from uniform |
+| `fec_round_trip` | if each block keeps at least as many read lines as data lines, and the read lines are the ones written, `decode` returns exactly the payload |
+| `fec_corrupted` | if at most half the surplus of read lines in each block is wrong, any payload `decode` returns is the original |
 
 The file ends with a check that fails the build if any of these theorems
 depends on `sorry` or on an axiom beyond Lean's standard three and the
 GF(2^8) `native_decide` checks. The proofs behind them are in
 `CodeProofs/Split.lean` (the share layout), `CodeProofs/Combine.lean`
 (header and length checks, duplicate points, the fast path, and
-Berlekamp–Welch decoding), and `CodeProofs/Top.lean`.
+Berlekamp–Welch decoding), `CodeProofs/Fec.lean` (the line code: block
+layout, encoding as a pure model, decoding with erasures and with wrong
+lines), and `CodeProofs/Top.lean`.
 
 The rest of this section describes the building blocks.
 
