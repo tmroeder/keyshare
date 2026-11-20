@@ -92,9 +92,25 @@ between bytes and `GF8`. The paper's Lemma 3 (bijections give equal
 distributions) is proved there as `PerfectlySecret.card_eq` and
 `PerfectlySecret.prob_eq`.
 
+`CodeProofs/RNG.lean` drops the uniformity assumption. The generator's
+output (secret and randomness together, as the program reads them from one
+stream) is any distribution `ν`, and a test's *advantage* is how differently
+it behaves on `ν` than on uniform bytes:
+
+| Theorem | Says |
+|---|---|
+| `share_at_vs_rng`, `last_share_vs_rng` | no test `D` tells the coalition's real view from the view of a fixed dummy secret with better than the sum of the advantages of two tests on the generator's output (`D` composed with the extracted code) |
+| `share_at_vs_rng_stat`, `last_share_vs_rng_stat` | if the generator is ε-close to uniform against all tests, the views are 2ε-close to a dummy secret's |
+
+So if `/dev/urandom`'s output is computationally indistinguishable from
+uniform (its BLAKE2s extractor and ChaCha20 generator are sound and it is
+seeded), the shares are computationally independent of the secret. That
+the composed tests cost only slightly more than `D` is a remark, not a
+theorem: there is no cost model.
+
 What the secrecy theorems still assume, outside the proofs:
-* **Uniform randomness.** The main crate fills the coefficient buffer (and
-  the random XOR shares) from `/dev/urandom`.
+* **The generator.** That `/dev/urandom` is indistinguishable from uniform,
+  or for the perfect-secrecy statements, that it is uniform.
 * **The main crate's glue.** `split_shamir` calls `share_at` for
   x = 1, …, n (non-zero, since n ≤ 255) and prefixes a header, and
   `split_xor` hands out the random rows and `last_share`'s output. That

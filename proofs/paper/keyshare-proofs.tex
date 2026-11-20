@@ -101,6 +101,7 @@ XOR sharing round-trips & \lean{xor\_round\_trip} & \ref{sec:codeshare} \\
 \texttt{poly::berlekamp\_welch}'s answers are right & \lean{berlekamp\_welch\_correct} & \ref{sec:codebw} \\
 The code's Shamir shares are perfectly secret & \lean{share\_at\_same\_distribution} & \ref{sec:codesec} \\
 The code's XOR shares are perfectly secret & \lean{last\_share\_same\_distribution} & \ref{sec:codesec} \\
+With a real generator: bounded by its advantage & \lean{share\_at\_vs\_rng}, \lean{last\_share\_vs\_rng} & \ref{sec:codesec} \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -891,11 +892,50 @@ With uniformly random coefficient (or random-share) bytes, $\Pr_s[v] =
 produces tell such a coalition nothing about the secret.
 \end{corollary}
 
+\paragraph{With a real generator.} The program reads its randomness from
+\texttt{/dev/urandom}: Linux's BLAKE2s-based entropy extractor seeding
+ChaCha20 generators. That output is assumed to be computationally
+indistinguishable from uniform, not exactly uniform. Model the generator's
+output, the secret and the randomness together (the program reads both from
+the same stream), as any distribution $\nu$ on (secret, randomness). For a
+test $T$ on that output, let
+$\mathrm{Adv}_\nu(T) = |\Pr_\nu[T] - \Pr_{\mathrm{unif}}[T]|$
+(\texttt{CodeProofs/RNG.lean}).
+
+\begin{theorem}[\lean{simulate\_le}; \lean{share\_at\_vs\_rng}, \lean{last\_share\_vs\_rng}]
+Let a scheme be perfectly secret, and let $s_0$ be any fixed secret. For
+every test $D$ on (secret, view),
+\[
+  \bigl|\Pr_\nu[D(s, \View_s(r))] - \Pr_\nu[D(s, \View_{s_0}(r))]\bigr|
+  \le \mathrm{Adv}_\nu(T_1) + \mathrm{Adv}_\nu(T_2),
+\]
+where $T_1(s,r) = D(s, \View_s(r))$ and $T_2(s,r) = D(s, \View_{s_0}(r))$. In
+particular, this holds for the coalition views of the extracted
+\texttt{share\_at} and \texttt{last\_share}.
+\end{theorem}
+
+\begin{proof}
+Under uniform $(s, r)$ the two tests accept equally often: for each $s$, the
+number of $r$ accepted by $T_1(s,\cdot)$ and by $T_2(s,\cdot)$ is the same, by
+perfect secrecy (\lean{PerfectlySecret.card\_test}). The bound is then the
+triangle inequality.
+\end{proof}
+
+So the real view is indistinguishable from one computed from a dummy secret,
+which says the shares are computationally independent of the secret, even
+though the secret and the coefficients come from one generator. The tests
+$T_1$ and $T_2$ run $D$ and the extracted sharing code, so they cost only
+slightly more than $D$; that is a remark, since there is no cost model. In
+the statistical form (\lean{share\_at\_vs\_rng\_stat},
+\lean{last\_share\_vs\_rng\_stat}), if every test has advantage at most
+$\varepsilon$, the views are $2\varepsilon$-close. The generic theorem
+uses only Lean's standard axioms.
+
 These are as far as the proofs about \texttt{keyshare-core} can go. What is
 still assumed is outside it:
 \begin{itemize}[nosep]
-\item that the main crate fills these buffers uniformly at random (from
-  \texttt{/dev/urandom});
+\item that \texttt{/dev/urandom} is indistinguishable from uniform (or, for
+  the perfect-secrecy statements, uniform);
 \item that its short glue code calls \texttt{share\_at} at the non-zero
   points $1, \dots, n$ and hands out the random rows and \texttt{last\_share}'s
   output as the XOR shares;
@@ -944,9 +984,9 @@ and are reused directly, and because Lean's kernel checks the proofs.
 \item AES-256, SHA-512 and HMAC-SHA-512 (from the RustCrypto crates), and the
   file's authenticity, which rests on HMAC's security, a computational
   assumption.
-\item The quality of the randomness (read from \texttt{/dev/urandom}), and
-  that the code draws coefficients and random shares uniformly and
-  independently, as the secrecy theorems assume.
+\item The quality of the randomness: that \texttt{/dev/urandom} is seeded
+  and its output indistinguishable from uniform. \Cref{sec:codesec} proves
+  what follows from that assumption for the sharing code.
 \item The code outside \texttt{keyshare-core}: the page format and its
   parsing, the 20-bit line checksums (a damaged line passes with probability
   about $2^{-20}$, which \cref{cor:bw} and the MAC cover), choosing which
