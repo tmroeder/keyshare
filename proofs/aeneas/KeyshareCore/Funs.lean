@@ -417,56 +417,55 @@ def container.seal
     Visibility: public -/
 @[rust_loop]
 def container.looks_like_container_loop
-  (container : Slice Std.U8) (m : alloc.vec.Vec Std.U8) (ok1 : Bool)
+  (sealed : Slice Std.U8) (m : alloc.vec.Vec Std.U8) (ok1 : Bool)
   (i : Std.Usize) :
   Result Bool
   := do
   if i < 4#usize
   then
-    let i1 ← Slice.index_usize container i
+    let i1 ← Slice.index_usize sealed i
     let i2 ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) m i
     let ok2 ← if i1 != i2
                 then ok false
                 else ok ok1
     let i3 ← i + 1#usize
-    container.looks_like_container_loop container m ok2 i3
+    container.looks_like_container_loop sealed m ok2 i3
   else ok ok1
 partial_fixpoint
 
 /-- [keyshare_core::container::looks_like_container]:
     Source: 'core/src/container.rs', lines 202:0-216:1
     Visibility: public -/
-def container.looks_like_container
-  (container : Slice Std.U8) : Result Bool := do
-  let i := Slice.len container
+def container.looks_like_container (sealed : Slice Std.U8) : Result Bool := do
+  let i := Slice.len sealed
   let i1 ← container.HEADER_LEN
   let i2 ← i1 + container.TAG_LEN
   if i < i2
   then ok false
   else
     let m ← container.magic
-    container.looks_like_container_loop container m true 0#usize
+    container.looks_like_container_loop sealed m true 0#usize
 
 /-- [keyshare_core::container::open]:
     Source: 'core/src/container.rs', lines 219:0-245:1
     Visibility: public -/
 def container.open
   {P : Type _} (PrimitivesInst : container.Primitives P) (p : P)
-  (container : Slice Std.U8) (material : Slice Std.U8) :
+  (sealed : Slice Std.U8) (material : Slice Std.U8) :
   Result (core.result.Result (alloc.vec.Vec Std.U8) container.Error)
   := do
-  let b ← container.looks_like_container container
+  let b ← container.looks_like_container sealed
   if b
   then
     let i := Slice.len material
     if i != container.KEY_MATERIAL_LEN
     then ok (core.result.Result.Err container.Error.WrongKeyLength)
     else
-      let i1 := Slice.len container
+      let i1 := Slice.len sealed
       let body_len ← i1 - container.TAG_LEN
-      let body ← container.sub container 0#usize body_len
-      let tag ← container.sub container body_len container.TAG_LEN
+      let body ← container.sub sealed 0#usize body_len
+      let tag ← container.sub sealed body_len container.TAG_LEN
       let (aes_key, mac_key) ←
         container.derive_keys PrimitivesInst p material
       let s := alloc.vec.Vec.deref mac_key
@@ -482,10 +481,10 @@ def container.open
       if b1
       then
         let i2 ← 4#usize + container.ID_LEN
-        let iv ← container.sub container i2 container.IV_LEN
+        let iv ← container.sub sealed i2 container.IV_LEN
         let i3 ← container.HEADER_LEN
         let ct_len ← body_len - i3
-        let ct ← container.sub container i3 ct_len
+        let ct ← container.sub sealed i3 ct_len
         let s6 := alloc.vec.Vec.deref aes_key
         let s7 := alloc.vec.Vec.deref iv
         let ks ← container.keystream PrimitivesInst p s6 s7 ct_len

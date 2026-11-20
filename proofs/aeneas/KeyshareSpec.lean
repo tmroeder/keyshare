@@ -4,8 +4,10 @@
   This file and `KeyshareSpec/Defs.lean` are the parts to review. Each
   theorem below is a statement about the Rust functions in `core/src/`, as
   translated to Lean by Aeneas: `split_shamir`, `split_xor` and `combine`
-  (secret sharing), and `fec::encode` and `fec::decode` (the error-correcting
-  line code of the printed format). The proofs live elsewhere (`CodeProofs/`); Lean
+  (secret sharing), `fec::encode` and `fec::decode` (the error-correcting
+  line code of the printed format), and `container::seal` and
+  `container::open` (the encrypted file). The proofs live elsewhere
+  (`CodeProofs/`); Lean
   checks that they prove exactly these statements. At the end, the build
   fails if any of these theorems depends on an unproved assumption (`sorry`)
   or on any axiom other than Lean's three standard ones and the exhaustive
@@ -23,10 +25,13 @@
     once per GF(2^8) law (associativity of multiplication, and so on) to
     check it over all 256 or 65536 or 16777216 byte combinations.
   * `Usize.max` is 2^64 - 1: keyshare runs on 64-bit targets.
+  * AES-256 and HMAC-SHA512 (RustCrypto): only that they return 16 and 64
+    bytes (`PrimitivesOk`) for the theorems below; their cryptographic
+    strength for confidentiality and integrity.
   * The thin layer in `src/` that is not proved: reading `/dev/urandom` into
     the randomness buffers (`src/sharing.rs`), file I/O, the text of the
     printed format (header, base32, line checksums: `src/armor.rs`), and the
-    encryption of the file under the shared key.
+    reading of Go-version files (`src/gocompat.rs`).
 -/
 import CodeProofs.Top
 import KeyshareSpec.Defs
@@ -240,6 +245,62 @@ theorem fec_corrupted (payload : Slice U8) (k p : Usize)
           d.payload.val = payload.val ⦄ :=
   KeyshareCode.fec_corrupted_proof payload k p hlay hsize
 
+/-! ## The encrypted container
+
+`container::seal inst p plaintext material id iv` encrypts with AES-256 in
+counter mode and authenticates with HMAC-SHA512, both keyed from the 32 bytes
+of key `material`; `id` (5 bytes) and `iv` (16 bytes) are random. `inst p`
+supplies the two primitives (RustCrypto, in `src/crypto.rs`). The theorems
+hold for any primitives satisfying `PrimitivesOk`.
+-/
+
+/-- **Decryption undoes encryption.** -/
+theorem container_round_trip {P : Type} (inst : keyshare_core.container.Primitives P) (p : P)
+    (hp : PrimitivesOk inst p) (plaintext material id iv : Slice U8)
+    (hm : material.length = 32) (hid : id.length = 5) (hiv : iv.length = 16)
+    (hsize : plaintext.length + 200 ≤ Usize.max) :
+    keyshare_core.container.seal inst p plaintext material id iv ⦃ c =>
+      keyshare_core.container.open inst p (alloc.vec.Vec.deref c) material ⦃ r =>
+        ∃ v, r = .Ok v ∧ v.val = plaintext.val ⦄ ⦄ :=
+  KeyshareCode.container_round_trip_proof inst p hp plaintext material id iv hm hid hiv hsize
+
+/-- **Whatever `open` accepts is exactly what `seal` produces.** If `open`
+accepts `sealed` under key `material` and returns `v`, then `sealed` is,
+byte for byte, `seal` of `v` under `material` with the id and IV written in
+`sealed`. So anyone without the key material who gets `open` to accept
+anything other than the output of `seal` has produced an HMAC-SHA512 tag of a
+new message under a key derived from that material (by HMAC-SHA512 too).
+HMAC's unforgeability, a computational assumption not proved here, says
+they can't. -/
+theorem container_canonical {P : Type} (inst : keyshare_core.container.Primitives P) (p : P)
+    (hp : PrimitivesOk inst p) (sealed material : Slice U8) (v : alloc.vec.Vec U8)
+    (hsize : sealed.length + 200 ≤ Usize.max)
+    (H : keyshare_core.container.open inst p sealed material = ok (.Ok v))
+    (plaintext id iv : Slice U8) (hpt : plaintext.val = v.val)
+    (hid : id.val = (sealed.val.drop 4).take 5) (hiv : iv.val = (sealed.val.drop 9).take 16) :
+    keyshare_core.container.seal inst p plaintext material id iv ⦃ c => c.val = sealed.val ⦄ :=
+  KeyshareCode.container_canonical_proof inst p hp sealed material v hsize H plaintext id iv hpt hid hiv
+
+/-! ## The whole core pipeline -/
+
+/-- **Encrypt, split, combine, decrypt.** Encrypt under key `material`, split
+the material into `n` Shamir shares with threshold `t`; then any `t` or more
+of the shares, combined, give key material under which the ciphertext
+decrypts to the plaintext. -/
+theorem pipeline {P : Type} (inst : keyshare_core.container.Primitives P) (p : P)
+    (hp : PrimitivesOk inst p) (plaintext material id iv coeffs : Slice U8) (t n : Usize)
+    (hm : material.length = 32) (hid : id.length = 5) (hiv : iv.length = 16)
+    (hsize : plaintext.length + 200 ≤ Usize.max)
+    (hvalid : 1 ≤ t.val ∧ t.val ≤ n.val ∧ n.val ≤ 255 ∧ coeffs.length = material.length * (t.val - 1)) :
+    keyshare_core.container.seal inst p plaintext material id iv ⦃ c =>
+      split_shamir material coeffs t n ⦃ r => ∃ shares, r = .Ok shares ∧
+        ∀ J : List Nat, J.Nodup → (∀ j ∈ J, j < n.val) → t.val ≤ J.length →
+        ∀ (bytes : Slice U8) (lens : Slice Usize), Encodes bytes lens (pick (shareList shares) J) →
+          combine bytes lens (some t) ⦃ res => ∃ cm, res = .Ok cm ∧
+            keyshare_core.container.open inst p (alloc.vec.Vec.deref c) (alloc.vec.Vec.deref cm.secret) ⦃ o =>
+              ∃ v, o = .Ok v ∧ v.val = plaintext.val ⦄ ⦄ ⦄ ⦄ :=
+  KeyshareCode.pipeline_proof inst p hp plaintext material id iv coeffs t n hm hid hiv hsize hvalid
+
 end KeyshareSpec
 
 /-! ## Axiom check
@@ -274,3 +335,4 @@ elab "#assert_trusted " ids:ident* : command => do
   KeyshareSpec.shamir_corrupted KeyshareSpec.shamir_secrecy KeyshareSpec.shamir_secrecy_rng
   KeyshareSpec.split_xor_shape KeyshareSpec.xor_round_trip KeyshareSpec.xor_secrecy
   KeyshareSpec.xor_secrecy_rng KeyshareSpec.fec_round_trip KeyshareSpec.fec_corrupted
+  KeyshareSpec.container_round_trip KeyshareSpec.container_canonical KeyshareSpec.pipeline

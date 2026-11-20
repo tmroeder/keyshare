@@ -67,8 +67,9 @@ assumption), file formats, I/O and the CLI.
 
 **To review: `aeneas/KeyshareSpec.lean` and `aeneas/KeyshareSpec/Defs.lean`.**
 They state what the Rust core does, in terms of the translated functions
-themselves: `split_shamir`, `split_xor` and `combine` (secret sharing) and
-`fec::encode` and `fec::decode` (the printed format's line code):
+themselves: `split_shamir`, `split_xor` and `combine` (secret sharing),
+`fec::encode` and `fec::decode` (the printed format's line code), and
+`container::seal` and `container::open` (the encrypted file):
 
 | Theorem | Says |
 |---|---|
@@ -79,6 +80,9 @@ themselves: `split_shamir`, `split_xor` and `combine` (secret sharing) and
 | `shamir_secrecy_rng`, `xor_secrecy_rng` | with a real generator, telling real shares from a dummy secret's is no easier than telling the generator from uniform |
 | `fec_round_trip` | if each block keeps at least as many read lines as data lines, and the read lines are the ones written, `decode` returns exactly the payload |
 | `fec_corrupted` | if at most half the surplus of read lines in each block is wrong, any payload `decode` returns is the original |
+| `container_round_trip` | `open` returns the plaintext of anything `seal` produced, for any AES-256 and HMAC-SHA512 that return 16 and 64 bytes |
+| `container_canonical` | anything `open` accepts is, byte for byte, `seal` of what it returns, with the id and IV it carries; so forging needs an HMAC forgery |
+| `pipeline` | seal, split the key material, combine any `t` shares, open: the plaintext |
 
 The file ends with a check that fails the build if any of these theorems
 depends on `sorry` or on an axiom beyond Lean's standard three and the
@@ -87,7 +91,8 @@ GF(2^8) `native_decide` checks. The proofs behind them are in
 (header and length checks, duplicate points, the fast path, and
 Berlekamp–Welch decoding), `CodeProofs/Fec.lean` (the line code: block
 layout, encoding as a pure model, decoding with erasures and with wrong
-lines), and `CodeProofs/Top.lean`.
+lines), `CodeProofs/Container.lean` (key derivation, counter mode, layout,
+tag check), and `CodeProofs/Top.lean`.
 
 The rest of this section describes the building blocks.
 

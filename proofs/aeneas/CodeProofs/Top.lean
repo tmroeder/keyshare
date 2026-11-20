@@ -2,7 +2,7 @@
   Proofs of the statements in `KeyshareSpec.lean`, from the code-level
   theorems about `split_*` (Split.lean) and `combine` (Combine.lean).
 -/
-import CodeProofs.Fec
+import CodeProofs.Container
 import CodeProofs.RNG
 import KeyshareSpec.Defs
 
@@ -640,5 +640,53 @@ theorem fec_corrupted_proof (payload : Slice U8) (k p : Usize)
   have := hw b hb
   rw [hl] at this
   exact this
+
+/-! ### The container -/
+
+theorem container_round_trip_proof {P : Type} (inst : keyshare_core.container.Primitives P) (p : P)
+    (hp : PrimitivesOk inst p) (plaintext material id iv : Slice U8)
+    (hm : material.length = 32) (hid : id.length = 5) (hiv : iv.length = 16)
+    (hsize : plaintext.length + 200 ≤ Usize.max) :
+    keyshare_core.container.seal inst p plaintext material id iv ⦃ c =>
+      keyshare_core.container.open inst p (alloc.vec.Vec.deref c) material ⦃ r =>
+        ∃ v, r = .Ok v ∧ v.val = plaintext.val ⦄ ⦄ := by
+  obtain ⟨c, hc, -⟩ := spec_ok (seal_spec inst p hp plaintext material id iv hid hiv hsize)
+  rw [hc]
+  simp only [WP.spec_ok]
+  exact open_seal inst p hp plaintext material id iv hm hid hiv hsize c hc
+
+theorem container_canonical_proof {P : Type} (inst : keyshare_core.container.Primitives P) (p : P)
+    (hp : PrimitivesOk inst p) (sealed material : Slice U8) (v : alloc.vec.Vec U8)
+    (hsize : sealed.length + 200 ≤ Usize.max)
+    (H : keyshare_core.container.open inst p sealed material = ok (.Ok v))
+    (plaintext id iv : Slice U8) (hpt : plaintext.val = v.val)
+    (hid : id.val = (sealed.val.drop 4).take 5) (hiv : iv.val = (sealed.val.drop 9).take 16) :
+    keyshare_core.container.seal inst p plaintext material id iv ⦃ c => c.val = sealed.val ⦄ :=
+  open_canonical inst p hp sealed material v hsize H plaintext id iv hpt hid hiv
+
+/-- **The pipeline.** -/
+theorem pipeline_proof {P : Type} (inst : keyshare_core.container.Primitives P) (p : P)
+    (hp : PrimitivesOk inst p) (plaintext material id iv coeffs : Slice U8) (t n : Usize)
+    (hm : material.length = 32) (hid : id.length = 5) (hiv : iv.length = 16)
+    (hsize : plaintext.length + 200 ≤ Usize.max)
+    (hvalid : 1 ≤ t.val ∧ t.val ≤ n.val ∧ n.val ≤ 255 ∧ coeffs.length = material.length * (t.val - 1)) :
+    keyshare_core.container.seal inst p plaintext material id iv ⦃ c =>
+      keyshare_core.sharing.split_shamir material coeffs t n ⦃ r => ∃ shares, r = .Ok shares ∧
+        ∀ J : List Nat, J.Nodup → (∀ j ∈ J, j < n.val) → t.val ≤ J.length →
+        ∀ (bytes : Slice U8) (lens : Slice Usize), Encodes bytes lens (pick (shareList shares) J) →
+          keyshare_core.sharing.combine bytes lens (some t) ⦃ res => ∃ cm, res = .Ok cm ∧
+            keyshare_core.container.open inst p (alloc.vec.Vec.deref c)
+              (alloc.vec.Vec.deref cm.secret) ⦃ o => ∃ v, o = .Ok v ∧ v.val = plaintext.val ⦄ ⦄ ⦄ ⦄ := by
+  have hrt := container_round_trip_proof inst p hp plaintext material id iv hm hid hiv hsize
+  apply WP.spec_mono hrt
+  intro c hc
+  apply WP.spec_mono (shamir_round_trip_proof material coeffs t n hvalid (by simp [Slice.length] at hm ⊢; omega))
+  rintro r ⟨shares, rfl, hall⟩
+  refine ⟨shares, rfl, fun J hJ hJn hJt bytes lens he => ?_⟩
+  apply WP.spec_mono (hall J hJ hJn hJt bytes lens he (some t) (Or.inl rfl))
+  rintro res ⟨cm, rfl, hsec, -⟩
+  refine ⟨cm, rfl, ?_⟩
+  have : alloc.vec.Vec.deref cm.secret = material := Slice.ext _ _ (by rw [deref_val, hsec])
+  rw [this]; exact hc
 
 end KeyshareCode

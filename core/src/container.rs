@@ -198,16 +198,16 @@ pub fn seal<P: Primitives>(p: &P, plaintext: &[u8], material: &[u8], id: &[u8], 
     concat(&body, &tag)
 }
 
-/// Whether `container` starts with the magic and is long enough.
-pub fn looks_like_container(container: &[u8]) -> bool {
-    if container.len() < HEADER_LEN + TAG_LEN {
+/// Whether `sealed` starts with the magic and is long enough.
+pub fn looks_like_container(sealed: &[u8]) -> bool {
+    if sealed.len() < HEADER_LEN + TAG_LEN {
         return false;
     }
     let m = magic();
     let mut ok = true;
     let mut i = 0;
     while i < 4 {
-        if container[i] != m[i] {
+        if sealed[i] != m[i] {
             ok = false;
         }
         i += 1;
@@ -215,17 +215,17 @@ pub fn looks_like_container(container: &[u8]) -> bool {
     ok
 }
 
-/// Authenticates and decrypts a container with the reassembled key material.
-pub fn open<P: Primitives>(p: &P, container: &[u8], material: &[u8]) -> Result<Vec<u8>, Error> {
-    if !looks_like_container(container) {
+/// Authenticates and decrypts the container `sealed` with the reassembled key material.
+pub fn open<P: Primitives>(p: &P, sealed: &[u8], material: &[u8]) -> Result<Vec<u8>, Error> {
+    if !looks_like_container(sealed) {
         return Err(Error::NotAContainer);
     }
     if material.len() != KEY_MATERIAL_LEN {
         return Err(Error::WrongKeyLength);
     }
-    let body_len = container.len() - TAG_LEN;
-    let body = sub(container, 0, body_len);
-    let tag = sub(container, body_len, TAG_LEN);
+    let body_len = sealed.len() - TAG_LEN;
+    let body = sub(sealed, 0, body_len);
+    let tag = sub(sealed, body_len, TAG_LEN);
     let (mut aes_key, mut mac_key) = derive_keys(p, material);
     let want = p.hmac_sha512(&mac_key, &concat(&mac_domain(), &body));
     if !equal(&want, &tag) {
@@ -233,9 +233,9 @@ pub fn open<P: Primitives>(p: &P, container: &[u8], material: &[u8]) -> Result<V
         wipe(&mut mac_key);
         return Err(Error::Authentication);
     }
-    let iv = sub(container, 4 + ID_LEN, IV_LEN);
+    let iv = sub(sealed, 4 + ID_LEN, IV_LEN);
     let ct_len = body_len - HEADER_LEN;
-    let ct = sub(container, HEADER_LEN, ct_len);
+    let ct = sub(sealed, HEADER_LEN, ct_len);
     let mut ks = keystream(p, &aes_key, &iv, ct_len);
     let plaintext = xor(&ct, &ks);
     wipe(&mut ks);

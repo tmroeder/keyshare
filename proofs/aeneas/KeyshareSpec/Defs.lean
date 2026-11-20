@@ -116,6 +116,16 @@ def wrongLines (sent recv : List U8) (present : List Bool) (bytes k p b : Nat) :
   ((List.range (blockData bytes k b + p)).filter (fun q => present.getD (b * (k + p) + q) false &&
     lineAt recv (b * (k + p) + q) != lineAt sent (b * (k + p) + q))).length
 
+/-! ## The encrypted container -/
+
+/-- What the container code assumes of its two primitives (implemented with
+RustCrypto in `src/crypto.rs`): AES-256 on one block never fails and returns
+16 bytes, and HMAC-SHA512 never fails and returns 64 bytes. Nothing else is
+assumed about them. -/
+structure PrimitivesOk {P : Type} (inst : keyshare_core.container.Primitives P) (p : P) : Prop where
+  aes : ∀ k b, inst.aes256_block p k b ⦃ v => v.val.length = 16 ⦄
+  hmac : ∀ k m, inst.hmac_sha512 p k m ⦃ v => v.val.length = 64 ⦄
+
 /-! ## Probability, for a real random number generator -/
 
 /-- A probability distribution on a finite type: non-negative weights that
