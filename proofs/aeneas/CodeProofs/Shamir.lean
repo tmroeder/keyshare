@@ -131,9 +131,9 @@ def column (Y : List GF8) (width i j n : Nat) : List GF8 :=
 theorem gather_spec (xs ys : Slice U8) (width i : Usize) (col : alloc.vec.Vec U8) (j : Usize)
     (hw : i.val < width.val) (hy : xs.length * width.val ≤ ys.length)
     (hcol : col.length + (xs.length - j.val) ≤ Usize.max) (hj : j.val ≤ xs.length) :
-    keyshare_core.shamir.recover_loop0_loop0 xs ys width i col j ⦃ col' =>
+    keyshare_core.shamir.recover_at_loop0_loop0 xs ys width i col j ⦃ col' =>
       gfList col'.val = gfList col.val ++ column (gfList ys.val) width.val i.val j.val xs.length ⦄ := by
-  unfold keyshare_core.shamir.recover_loop0_loop0
+  unfold keyshare_core.shamir.recover_at_loop0_loop0
   have hymax : ys.length ≤ Usize.max := by simp [Slice.length]
   if h : j < Slice.len xs then
     simp only [h, ite_true]
@@ -166,8 +166,8 @@ termination_by xs.length - j.val
 decreasing_by all_goals scalar_tac
 
 theorem wipe_spec (col : alloc.vec.Vec U8) (j : Usize) :
-    keyshare_core.shamir.recover_loop0_loop1 col j ⦃ _ => True ⦄ := by
-  unfold keyshare_core.shamir.recover_loop0_loop1
+    keyshare_core.shamir.recover_at_loop0_loop1 col j ⦃ _ => True ⦄ := by
+  unfold keyshare_core.shamir.recover_at_loop0_loop1
   if h : j < alloc.vec.Vec.len col then
     simp only [h, ite_true]
     step as ⟨old, back, hold, hback⟩
@@ -192,12 +192,12 @@ theorem deref_val (l : alloc.vec.Vec U8) : (alloc.vec.Vec.deref l).val = l.val :
 theorem recover_outer_spec (xs ys : Slice U8) (width : Usize) (l out : alloc.vec.Vec U8)
     (i : Usize) (hy : xs.length * width.val ≤ ys.length) (hout : out.length = i.val)
     (hi : i.val ≤ width.val) :
-    keyshare_core.shamir.recover_loop0 xs ys width l out i ⦃ out' =>
+    keyshare_core.shamir.recover_at_loop0 xs ys width l out i ⦃ out' =>
       out'.length = width.val ∧ ∀ k < width.val, toGF (out'.val.getD k 0#u8) =
         if k < i.val then toGF (out.val.getD k 0#u8)
         else dotRange (column (gfList ys.val) width.val k 0 xs.length) (gfList l.val) 0
           (min xs.length l.length) ⦄ := by
-  unfold keyshare_core.shamir.recover_loop0
+  unfold keyshare_core.shamir.recover_at_loop0
   have hxmax : xs.length ≤ Usize.max := by simp [Slice.length]
   if h : i < width then
     simp only [h, ite_true]
@@ -240,20 +240,20 @@ theorem recover_outer_spec (xs ys : Slice U8) (width : Usize) (l out : alloc.vec
 termination_by width.val - i.val
 decreasing_by all_goals scalar_tac
 
-/-- **`shamir::recover` is correct.** Let the points `xs` be distinct, and for
-each byte position `k < width` let column `k` of the shares (byte `k` of
+/-- **`shamir::recover_at` is correct.** Let the points `xs` be distinct, and
+for each byte position `k < width` let column `k` of the shares (byte `k` of
 share `j` is `ys[j·width + k]`) hold the values at the points of a polynomial
-`f k` with at most `xs.length` coefficients. Then the extracted `recover`
-never fails and its byte `k` is `f k` at 0, the secret byte. -/
-theorem recover_correct (xs ys : Slice U8) (width : Usize) (f : Nat → List GF8)
+`f k` with at most `xs.length` coefficients. Then the extracted `recover_at`
+never fails and its byte `k` is `f k` at `x`. -/
+theorem recover_at_correct (xs ys : Slice U8) (width : Usize) (x : U8) (f : Nat → List GF8)
     (hy : xs.length * width.val ≤ ys.length) (hnd : (gfList xs.val).Nodup)
     (hf : ∀ k < width.val, (f k).length ≤ xs.length)
     (hpts : ∀ k < width.val, ∀ j < xs.length,
       horner (f k) ((gfList xs.val).getD j 0) = (gfList ys.val).getD (j * width.val + k) 0) :
-    keyshare_core.shamir.recover xs ys width ⦃ out =>
-      out.length = width.val ∧ ∀ k < width.val, toGF (out.val.getD k 0#u8) = horner (f k) 0 ⦄ := by
-  unfold keyshare_core.shamir.recover
-  step with lagrange_at_spec xs 0#u8 as ⟨l, hl1, hl2⟩
+    keyshare_core.shamir.recover_at xs ys width x ⦃ out =>
+      out.length = width.val ∧ ∀ k < width.val, toGF (out.val.getD k 0#u8) = horner (f k) (toGF x) ⦄ := by
+  unfold keyshare_core.shamir.recover_at
+  step with lagrange_at_spec xs x as ⟨l, hl1, hl2⟩
   step with recover_outer_spec xs ys width l (alloc.vec.Vec.new U8) 0#usize hy (by simp) (by simp)
     as ⟨out, ho1, ho2⟩
   refine ⟨ho1, fun k hk => ?_⟩
@@ -261,9 +261,9 @@ theorem recover_correct (xs ys : Slice U8) (width : Usize) (f : Nat → List GF8
   have hll : l.length = xs.length := hl1
   have hX : (gfList xs.val).length = xs.length := gfList_length _
   rw [hll, Nat.min_self]
-  rw [dotRange_congr _ _ ((List.range xs.length).map (basis (gfList xs.val) (toGF 0#u8) xs.length))]
-  · rw [← hX, toGF_zero]
-    apply lagrange_sum_correct _ _ (f k) 0
+  rw [dotRange_congr _ _ ((List.range xs.length).map (basis (gfList xs.val) (toGF x) xs.length))]
+  · rw [← hX]
+    apply lagrange_sum_correct _ _ (f k) _
     · rw [column_length]; omega
     · exact hnd
     · have := hf k hk; omega
@@ -275,6 +275,18 @@ theorem recover_correct (xs ys : Slice U8) (width : Usize) (f : Nat → List GF8
       Option.map_some, Option.getD_some] at this ⊢
     simp [hjl] at this ⊢
     exact this
+
+/-- **`shamir::recover` is correct**: `recover_at` at 0, the secret byte. -/
+theorem recover_correct (xs ys : Slice U8) (width : Usize) (f : Nat → List GF8)
+    (hy : xs.length * width.val ≤ ys.length) (hnd : (gfList xs.val).Nodup)
+    (hf : ∀ k < width.val, (f k).length ≤ xs.length)
+    (hpts : ∀ k < width.val, ∀ j < xs.length,
+      horner (f k) ((gfList xs.val).getD j 0) = (gfList ys.val).getD (j * width.val + k) 0) :
+    keyshare_core.shamir.recover xs ys width ⦃ out =>
+      out.length = width.val ∧ ∀ k < width.val, toGF (out.val.getD k 0#u8) = horner (f k) 0 ⦄ := by
+  unfold keyshare_core.shamir.recover
+  step with recover_at_correct xs ys width 0#u8 f hy hnd hf hpts as ⟨out, h1, h2⟩
+  exact ⟨h1, fun k hk => by rw [h2 k hk, toGF_zero]⟩
 
 /-- **Shamir round trip at the level of the code.** If the share data `ys`
 holds, for each share `j` and byte `k`, the Shamir share

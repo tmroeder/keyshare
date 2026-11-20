@@ -878,11 +878,11 @@ def shamir.share_at
   := do
   shamir.share_at_loop0 secret coeffs m x (alloc.vec.Vec.new Std.U8) 0#usize
 
-/-- [keyshare_core::shamir::recover]: loop 1:
-    Source: 'core/src/shamir.rs', lines 43:8-46:9
+/-- [keyshare_core::shamir::recover_at]: loop 1:
+    Source: 'core/src/shamir.rs', lines 49:8-52:9
     Visibility: public -/
 @[rust_loop]
-def shamir.recover_loop0_loop0
+def shamir.recover_at_loop0_loop0
   (xs : Slice Std.U8) (ys : Slice Std.U8) (width : Std.Usize) (i : Std.Usize)
   (col : alloc.vec.Vec Std.U8) (j : Std.Usize) :
   Result (alloc.vec.Vec Std.U8)
@@ -895,15 +895,15 @@ def shamir.recover_loop0_loop0
     let i4 ← Slice.index_usize ys i3
     let col1 ← alloc.vec.Vec.push col i4
     let j1 ← j + 1#usize
-    shamir.recover_loop0_loop0 xs ys width i col1 j1
+    shamir.recover_at_loop0_loop0 xs ys width i col1 j1
   else ok col
 partial_fixpoint
 
-/-- [keyshare_core::shamir::recover]: loop 2:
-    Source: 'core/src/shamir.rs', lines 50:8-53:9
+/-- [keyshare_core::shamir::recover_at]: loop 2:
+    Source: 'core/src/shamir.rs', lines 56:8-59:9
     Visibility: public -/
 @[rust_loop]
-def shamir.recover_loop0_loop1
+def shamir.recover_at_loop0_loop1
   (col : alloc.vec.Vec Std.U8) (j : Std.Usize) : Result Unit := do
   let i := alloc.vec.Vec.len col
   if j < i
@@ -913,15 +913,15 @@ def shamir.recover_loop0_loop1
         col j
     let j1 ← j + 1#usize
     let col1 := index_mut_back 0#u8
-    shamir.recover_loop0_loop1 col1 j1
+    shamir.recover_at_loop0_loop1 col1 j1
   else ok ()
 partial_fixpoint
 
-/-- [keyshare_core::shamir::recover]: loop 0:
-    Source: 'core/src/shamir.rs', lines 40:4-55:5
+/-- [keyshare_core::shamir::recover_at]: loop 0:
+    Source: 'core/src/shamir.rs', lines 46:4-61:5
     Visibility: public -/
 @[rust_loop]
-def shamir.recover_loop0
+def shamir.recover_at_loop0
   (xs : Slice Std.U8) (ys : Slice Std.U8) (width : Std.Usize)
   (l : alloc.vec.Vec Std.U8) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
   Result (alloc.vec.Vec Std.U8)
@@ -929,27 +929,189 @@ def shamir.recover_loop0
   if i < width
   then
     let col ←
-      shamir.recover_loop0_loop0 xs ys width i (alloc.vec.Vec.new Std.U8)
+      shamir.recover_at_loop0_loop0 xs ys width i (alloc.vec.Vec.new Std.U8)
         0#usize
     let s := alloc.vec.Vec.deref col
     let s1 := alloc.vec.Vec.deref l
     let i1 ← poly.dot s s1
     let out1 ← alloc.vec.Vec.push out i1
-    shamir.recover_loop0_loop1 col 0#usize
+    shamir.recover_at_loop0_loop1 col 0#usize
     let i2 ← i + 1#usize
-    shamir.recover_loop0 xs ys width l out1 i2
+    shamir.recover_at_loop0 xs ys width l out1 i2
   else ok out
 partial_fixpoint
 
+/-- [keyshare_core::shamir::recover_at]:
+    Source: 'core/src/shamir.rs', lines 42:0-63:1
+    Visibility: public -/
+def shamir.recover_at
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (width : Std.Usize) (x : Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let l ← poly.lagrange_at xs x
+  shamir.recover_at_loop0 xs ys width l (alloc.vec.Vec.new Std.U8) 0#usize
+
 /-- [keyshare_core::shamir::recover]:
-    Source: 'core/src/shamir.rs', lines 36:0-57:1
+    Source: 'core/src/shamir.rs', lines 36:0-38:1
     Visibility: public -/
 def shamir.recover
   (xs : Slice Std.U8) (ys : Slice Std.U8) (width : Std.Usize) :
   Result (alloc.vec.Vec Std.U8)
   := do
-  let l ← poly.lagrange_at xs 0#u8
-  shamir.recover_loop0 xs ys width l (alloc.vec.Vec.new Std.U8) 0#usize
+  shamir.recover_at xs ys width 0#u8
+
+/-- [keyshare_core::sharing::XOR]
+    Source: 'core/src/sharing.rs', lines 21:0-21:22
+    Visibility: public -/
+@[global_simps, irreducible] def sharing.XOR : Std.U8 := 0#u8
+
+/-- [keyshare_core::sharing::THRESHOLD]
+    Source: 'core/src/sharing.rs', lines 23:0-23:28
+    Visibility: public -/
+@[global_simps, irreducible] def sharing.THRESHOLD : Std.U8 := 1#u8
+
+/-- [keyshare_core::sharing::MAX_SHARES]
+    Source: 'core/src/sharing.rs', lines 26:0-26:34
+    Visibility: public -/
+@[global_simps, irreducible] def sharing.MAX_SHARES : Std.Usize := 255#usize
+
+/-- [keyshare_core::sharing::wipe]: loop 0:
+    Source: 'core/src/sharing.rs', lines 73:4-76:5
+    Visibility: public -/
+@[rust_loop]
+def sharing.wipe_loop
+  (v : Slice Std.U8) (i : Std.Usize) : Result (Slice Std.U8) := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let s ← Slice.update v i 0#u8
+    let i2 ← i + 1#usize
+    sharing.wipe_loop s i2
+  else ok v
+partial_fixpoint
+
+/-- [keyshare_core::sharing::wipe]:
+    Source: 'core/src/sharing.rs', lines 71:0-77:1
+    Visibility: public -/
+@[reducible]
+def sharing.wipe (v : Slice Std.U8) : Result (Slice Std.U8) := do
+  sharing.wipe_loop v 0#usize
+
+/-- [keyshare_core::sharing::shamir_random_len]:
+    Source: 'core/src/sharing.rs', lines 81:0-83:1
+    Visibility: public -/
+def sharing.shamir_random_len
+  (width : Std.Usize) (t : Std.Usize) : Result Std.Usize := do
+  let i ← t - 1#usize
+  width * i
+
+/-- [keyshare_core::sharing::xor_random_len]:
+    Source: 'core/src/sharing.rs', lines 87:0-89:1
+    Visibility: public -/
+def sharing.xor_random_len
+  (width : Std.Usize) (n : Std.Usize) : Result Std.Usize := do
+  let i ← n - 1#usize
+  i * width
+
+/-- [keyshare_core::sharing::with_header]: loop 0:
+    Source: 'core/src/sharing.rs', lines 95:4-98:5 -/
+@[rust_loop]
+def sharing.with_header_loop0
+  («prefix» : Slice Std.U8) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := Slice.len «prefix»
+  if i < i1
+  then
+    let i2 ← Slice.index_usize «prefix» i
+    let out1 ← alloc.vec.Vec.push out i2
+    let i3 ← i + 1#usize
+    sharing.with_header_loop0 «prefix» out1 i3
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::sharing::with_header]: loop 1:
+    Source: 'core/src/sharing.rs', lines 100:4-103:5 -/
+@[rust_loop]
+def sharing.with_header_loop1
+  (data : Slice Std.U8) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := Slice.len data
+  if i < i1
+  then
+    let i2 ← Slice.index_usize data i
+    let out1 ← alloc.vec.Vec.push out i2
+    let i3 ← i + 1#usize
+    sharing.with_header_loop1 data out1 i3
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::sharing::with_header]:
+    Source: 'core/src/sharing.rs', lines 92:0-105:1 -/
+def sharing.with_header
+  («prefix» : Slice Std.U8) (data : Slice Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let out ←
+    sharing.with_header_loop0 «prefix» (alloc.vec.Vec.new Std.U8) 0#usize
+  sharing.with_header_loop1 data out 0#usize
+
+/-- [keyshare_core::sharing::split_shamir]: loop 0:
+    Source: 'core/src/sharing.rs', lines 126:4-132:5
+    Visibility: public -/
+@[rust_loop]
+def sharing.split_shamir_loop
+  (secret : Slice Std.U8) (coeffs : Slice Std.U8) (n : Std.Usize)
+  (m : Std.Usize) (shares : alloc.vec.Vec (alloc.vec.Vec Std.U8))
+  (j : Std.Usize) :
+  Result (alloc.vec.Vec (alloc.vec.Vec Std.U8))
+  := do
+  if j < n
+  then
+    let i ← j + 1#usize
+    let x ← lift (UScalar.cast .U8 i)
+    let data ← shamir.share_at secret coeffs m x
+    let s ←
+      lift (Array.to_slice (Array.make 2#usize [ sharing.THRESHOLD, x ]))
+    let s1 := alloc.vec.Vec.deref data
+    let v ← sharing.with_header s s1
+    let shares1 ← alloc.vec.Vec.push shares v
+    let (s2, _) ← lift (alloc.vec.Vec.deref_mut data)
+    let _ ← sharing.wipe s2
+    sharing.split_shamir_loop secret coeffs n m shares1 i
+  else ok shares
+partial_fixpoint
+
+/-- [keyshare_core::sharing::split_shamir]:
+    Source: 'core/src/sharing.rs', lines 110:0-134:1
+    Visibility: public -/
+def sharing.split_shamir
+  (secret : Slice Std.U8) (coeffs : Slice Std.U8) (t : Std.Usize)
+  (n : Std.Usize) :
+  Result (core.result.Result (alloc.vec.Vec (alloc.vec.Vec Std.U8))
+    sharing.Error)
+  := do
+  if t = 0#usize
+  then ok (core.result.Result.Err sharing.Error.ZeroThreshold)
+  else
+    if n > sharing.MAX_SHARES
+    then ok (core.result.Result.Err sharing.Error.TooManyShares)
+    else
+      if t > n
+      then ok (core.result.Result.Err sharing.Error.ThresholdTooLarge)
+      else
+        let m ← t - 1#usize
+        let i := Slice.len coeffs
+        let i1 := Slice.len secret
+        let i2 ← sharing.shamir_random_len i1 t
+        if i != i2
+        then ok (core.result.Result.Err sharing.Error.WrongRandomLength)
+        else
+          let shares ←
+            sharing.split_shamir_loop secret coeffs n m (alloc.vec.Vec.new
+              (alloc.vec.Vec Std.U8)) 0#usize
+          ok (core.result.Result.Ok shares)
 
 /-- [keyshare_core::xor::last_share]: loop 0:
     Source: 'core/src/xor.rs', lines 16:4-19:5
@@ -1027,6 +1189,557 @@ def xor.last_share
     let count ← i / width
     xor.last_share_loop1 randoms width out count 0#usize
 
+/-- [keyshare_core::sharing::split_xor]: loop 1:
+    Source: 'core/src/sharing.rs', lines 153:8-156:9
+    Visibility: public -/
+@[rust_loop]
+def sharing.split_xor_loop0_loop0
+  (randoms : Slice Std.U8) (width : Std.Usize) (j : Std.Usize)
+  (s : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if i < width
+  then
+    let i1 ← j * width
+    let i2 ← i1 + i
+    let i3 ← Slice.index_usize randoms i2
+    let s1 ← alloc.vec.Vec.push s i3
+    let i4 ← i + 1#usize
+    sharing.split_xor_loop0_loop0 randoms width j s1 i4
+  else ok s
+partial_fixpoint
+
+/-- [keyshare_core::sharing::split_xor]: loop 0:
+    Source: 'core/src/sharing.rs', lines 149:4-159:5
+    Visibility: public -/
+@[rust_loop]
+def sharing.split_xor_loop0
+  (randoms : Slice Std.U8) (n : Std.Usize) (width : Std.Usize)
+  (shares : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (j : Std.Usize) :
+  Result (alloc.vec.Vec (alloc.vec.Vec Std.U8))
+  := do
+  let i ← j + 1#usize
+  if i < n
+  then
+    let s ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U8) sharing.XOR
+    let s1 ← sharing.split_xor_loop0_loop0 randoms width j s 0#usize
+    let shares1 ← alloc.vec.Vec.push shares s1
+    let j1 ← j + 1#usize
+    sharing.split_xor_loop0 randoms n width shares1 j1
+  else ok shares
+partial_fixpoint
+
+/-- [keyshare_core::sharing::split_xor]:
+    Source: 'core/src/sharing.rs', lines 139:0-164:1
+    Visibility: public -/
+def sharing.split_xor
+  (secret : Slice Std.U8) (randoms : Slice Std.U8) (n : Std.Usize) :
+  Result (core.result.Result (alloc.vec.Vec (alloc.vec.Vec Std.U8))
+    sharing.Error)
+  := do
+  if n = 0#usize
+  then ok (core.result.Result.Err sharing.Error.NoShares)
+  else
+    let width := Slice.len secret
+    let i := Slice.len randoms
+    let i1 ← sharing.xor_random_len width n
+    if i != i1
+    then ok (core.result.Result.Err sharing.Error.WrongRandomLength)
+    else
+      let shares ←
+        sharing.split_xor_loop0 randoms n width (alloc.vec.Vec.new
+          (alloc.vec.Vec Std.U8)) 0#usize
+      let tail ← xor.last_share secret randoms
+      let s ← lift (Array.to_slice (Array.make 1#usize [ sharing.XOR ]))
+      let s1 := alloc.vec.Vec.deref tail
+      let v ← sharing.with_header s s1
+      let shares1 ← alloc.vec.Vec.push shares v
+      let (s2, _) ← lift (alloc.vec.Vec.deref_mut tail)
+      let _ ← sharing.wipe s2
+      ok (core.result.Result.Ok shares1)
+
+/-- [keyshare_core::sharing::check_share]:
+    Source: 'core/src/sharing.rs', lines 167:0-184:1
+    Visibility: public -/
+def sharing.check_share
+  (s : Slice Std.U8) : Result (core.result.Result Unit sharing.Error) := do
+  let b ← core.slice.Slice.is_empty s
+  if b
+  then ok (core.result.Result.Err sharing.Error.EmptyShare)
+  else
+    let i ← Slice.index_usize s 0#usize
+    if i = sharing.XOR
+    then ok (core.result.Result.Ok ())
+    else
+      if i != sharing.THRESHOLD
+      then ok (core.result.Result.Err (sharing.Error.UnknownKind i))
+      else
+        let i1 := Slice.len s
+        if i1 < 2#usize
+        then ok (core.result.Result.Err sharing.Error.TooShort)
+        else
+          let i2 ← Slice.index_usize s 1#usize
+          if i2 = 0#u8
+          then ok (core.result.Result.Err sharing.Error.ZeroPoint)
+          else ok (core.result.Result.Ok ())
+
+/-- [keyshare_core::sharing::check_lengths]: loop 0:
+    Source: 'core/src/sharing.rs', lines 192:4-206:1 -/
+@[rust_loop]
+def sharing.check_lengths_loop
+  (bytes : Slice Std.U8) (lens : Slice Std.Usize) (len : Std.Usize)
+  (total : Std.Usize) (j : Std.Usize) :
+  Result (core.result.Result Std.Usize sharing.Error)
+  := do
+  let i := Slice.len lens
+  if j < i
+  then
+    let i1 ← Slice.index_usize lens j
+    if i1 != len
+    then ok (core.result.Result.Err sharing.Error.LengthMismatch)
+    else
+      let i2 := Slice.len bytes
+      let i3 ← i2 - total
+      if i3 < len
+      then ok (core.result.Result.Err sharing.Error.LengthMismatch)
+      else
+        let total1 ← total + len
+        let j1 ← j + 1#usize
+        sharing.check_lengths_loop bytes lens len total1 j1
+  else
+    let i1 := Slice.len bytes
+    if total != i1
+    then ok (core.result.Result.Err sharing.Error.LengthMismatch)
+    else ok (core.result.Result.Ok len)
+partial_fixpoint
+
+/-- [keyshare_core::sharing::check_lengths]:
+    Source: 'core/src/sharing.rs', lines 188:0-206:1 -/
+def sharing.check_lengths
+  (bytes : Slice Std.U8) (lens : Slice Std.Usize) :
+  Result (core.result.Result Std.Usize sharing.Error)
+  := do
+  let len ← Slice.index_usize lens 0#usize
+  sharing.check_lengths_loop bytes lens len 0#usize 0#usize
+
+/-- [keyshare_core::sharing::check_header]:
+    Source: 'core/src/sharing.rs', lines 210:0-234:1 -/
+def sharing.check_header
+  (bytes : Slice Std.U8) (len : Std.Usize) (j : Std.Usize) :
+  Result (core.result.Result Unit sharing.Error)
+  := do
+  if len = 0#usize
+  then ok (core.result.Result.Err sharing.Error.EmptyShare)
+  else
+    let i ← j * len
+    let kind ← Slice.index_usize bytes i
+    if kind = sharing.XOR
+    then
+      let i1 ← Slice.index_usize bytes 0#usize
+      if i1 != sharing.XOR
+      then ok (core.result.Result.Err sharing.Error.MixedKinds)
+      else ok (core.result.Result.Ok ())
+    else
+      if kind != sharing.THRESHOLD
+      then ok (core.result.Result.Err (sharing.Error.UnknownKind kind))
+      else
+        let i1 ← Slice.index_usize bytes 0#usize
+        if i1 != sharing.THRESHOLD
+        then ok (core.result.Result.Err sharing.Error.MixedKinds)
+        else
+          if len < 2#usize
+          then ok (core.result.Result.Err sharing.Error.TooShort)
+          else
+            let i2 ← i + 1#usize
+            let i3 ← Slice.index_usize bytes i2
+            if i3 = 0#u8
+            then ok (core.result.Result.Err sharing.Error.ZeroPoint)
+            else ok (core.result.Result.Ok ())
+
+/-- [keyshare_core::sharing::check_headers]: loop 0:
+    Source: 'core/src/sharing.rs', lines 239:4-247:1 -/
+@[rust_loop]
+def sharing.check_headers_loop
+  (bytes : Slice Std.U8) (n : Std.Usize) (len : Std.Usize) (j : Std.Usize) :
+  Result (core.result.Result Unit sharing.Error)
+  := do
+  if j < n
+  then
+    let r ← sharing.check_header bytes len j
+    match r with
+    | core.result.Result.Ok _ =>
+      let j1 ← j + 1#usize
+      sharing.check_headers_loop bytes n len j1
+    | core.result.Result.Err _ => ok r
+  else ok (core.result.Result.Ok ())
+partial_fixpoint
+
+/-- [keyshare_core::sharing::check_headers]:
+    Source: 'core/src/sharing.rs', lines 237:0-247:1 -/
+@[reducible]
+def sharing.check_headers
+  (bytes : Slice Std.U8) (n : Std.Usize) (len : Std.Usize) :
+  Result (core.result.Result Unit sharing.Error)
+  := do
+  sharing.check_headers_loop bytes n len 0#usize
+
+/-- [keyshare_core::sharing::gather]: loop 1:
+    Source: 'core/src/sharing.rs', lines 257:8-260:9 -/
+@[rust_loop]
+def sharing.gather_loop0_loop0
+  (bytes : Slice Std.U8) (len : Std.Usize) (skip : Std.Usize)
+  (width : Std.Usize) (out : alloc.vec.Vec Std.U8) (j : Std.Usize)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if i < width
+  then
+    let i1 ← j * len
+    let i2 ← i1 + skip
+    let i3 ← i2 + i
+    let i4 ← Slice.index_usize bytes i3
+    let out1 ← alloc.vec.Vec.push out i4
+    let i5 ← i + 1#usize
+    sharing.gather_loop0_loop0 bytes len skip width out1 j i5
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::sharing::gather]: loop 0:
+    Source: 'core/src/sharing.rs', lines 255:4-262:5 -/
+@[rust_loop]
+def sharing.gather_loop0
+  (bytes : Slice Std.U8) (n : Std.Usize) (len : Std.Usize) (skip : Std.Usize)
+  (width : Std.Usize) (out : alloc.vec.Vec Std.U8) (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if j < n
+  then
+    let out1 ← sharing.gather_loop0_loop0 bytes len skip width out j 0#usize
+    let j1 ← j + 1#usize
+    sharing.gather_loop0 bytes n len skip width out1 j1
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::sharing::gather]:
+    Source: 'core/src/sharing.rs', lines 251:0-264:1 -/
+def sharing.gather
+  (bytes : Slice Std.U8) (n : Std.Usize) (len : Std.Usize) (skip : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let width ← len - skip
+  sharing.gather_loop0 bytes n len skip width (alloc.vec.Vec.new Std.U8)
+    0#usize
+
+/-- [keyshare_core::sharing::points]: loop 0:
+    Source: 'core/src/sharing.rs', lines 271:4-281:1 -/
+@[rust_loop]
+def sharing.points_loop
+  (bytes : Slice Std.U8) (n : Std.Usize) (len : Std.Usize)
+  (seen : Array Bool 256#usize) (xs : alloc.vec.Vec Std.U8) (j : Std.Usize) :
+  Result (core.result.Result (alloc.vec.Vec Std.U8) sharing.Error)
+  := do
+  if j < n
+  then
+    let i ← j * len
+    let i1 ← i + 1#usize
+    let x ← Slice.index_usize bytes i1
+    let i2 ← lift (UScalar.cast .Usize x)
+    let b ← Array.index_usize seen i2
+    if b
+    then ok (core.result.Result.Err (sharing.Error.Duplicate x))
+    else
+      let i3 ← lift (UScalar.cast .Usize x)
+      let a ← Array.update seen i3 true
+      let xs1 ← alloc.vec.Vec.push xs x
+      let j1 ← j + 1#usize
+      sharing.points_loop bytes n len a xs1 j1
+  else ok (core.result.Result.Ok xs)
+partial_fixpoint
+
+/-- [keyshare_core::sharing::points]:
+    Source: 'core/src/sharing.rs', lines 267:0-281:1 -/
+def sharing.points
+  (bytes : Slice Std.U8) (n : Std.Usize) (len : Std.Usize) :
+  Result (core.result.Result (alloc.vec.Vec Std.U8) sharing.Error)
+  := do
+  let seen := Array.repeat 256#usize false
+  sharing.points_loop bytes n len seen (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::sharing::prefix]: loop 0:
+    Source: 'core/src/sharing.rs', lines 287:4-290:5 -/
+@[rust_loop]
+def sharing.prefix_loop
+  (xs : Slice Std.U8) (t : Std.Usize) (out : alloc.vec.Vec Std.U8)
+  (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if j < t
+  then
+    let i ← Slice.index_usize xs j
+    let out1 ← alloc.vec.Vec.push out i
+    let j1 ← j + 1#usize
+    sharing.prefix_loop xs t out1 j1
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::sharing::prefix]:
+    Source: 'core/src/sharing.rs', lines 284:0-292:1 -/
+@[reducible]
+def sharing.prefix
+  (xs : Slice Std.U8) (t : Std.Usize) : Result (alloc.vec.Vec Std.U8) := do
+  sharing.prefix_loop xs t (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::sharing::consistent]: loop 1:
+    Source: 'core/src/sharing.rs', lines 303:8-306:9 -/
+@[rust_loop]
+def sharing.consistent_loop0_loop0
+  (ys : Slice Std.U8) (width : Std.Usize) (diff : Std.U8) (j : Std.Usize)
+  (v : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result Std.U8
+  := do
+  if i < width
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v i
+    let i2 ← j * width
+    let i3 ← i2 + i
+    let i4 ← Slice.index_usize ys i3
+    let i5 ← lift (i1 ^^^ i4)
+    let diff1 ← lift (diff ||| i5)
+    let i6 ← i + 1#usize
+    sharing.consistent_loop0_loop0 ys width diff1 j v i6
+  else ok diff
+partial_fixpoint
+
+/-- [keyshare_core::sharing::consistent]: loop 0:
+    Source: 'core/src/sharing.rs', lines 300:4-309:5 -/
+@[rust_loop]
+def sharing.consistent_loop0
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (width : Std.Usize)
+  (base : alloc.vec.Vec Std.U8) (diff : Std.U8) (j : Std.Usize) :
+  Result Std.U8
+  := do
+  let i := Slice.len xs
+  if j < i
+  then
+    let s := alloc.vec.Vec.deref base
+    let i1 ← Slice.index_usize xs j
+    let v ← shamir.recover_at s ys width i1
+    let diff1 ← sharing.consistent_loop0_loop0 ys width diff j v 0#usize
+    let (s1, _) ← lift (alloc.vec.Vec.deref_mut v)
+    let _ ← sharing.wipe s1
+    let j1 ← j + 1#usize
+    sharing.consistent_loop0 xs ys width base diff1 j1
+  else ok diff
+partial_fixpoint
+
+/-- [keyshare_core::sharing::consistent]:
+    Source: 'core/src/sharing.rs', lines 296:0-311:1 -/
+def sharing.consistent
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (t : Std.Usize) (width : Std.Usize) :
+  Result Bool
+  := do
+  let base ← sharing.prefix xs t
+  let diff ← sharing.consistent_loop0 xs ys width base 0#u8 t
+  ok (diff = 0#u8)
+
+/-- [keyshare_core::sharing::column]: loop 0:
+    Source: 'core/src/sharing.rs', lines 317:4-320:5 -/
+@[rust_loop]
+def sharing.column_loop
+  (ys : Slice Std.U8) (n : Std.Usize) (width : Std.Usize) (i : Std.Usize)
+  (col : alloc.vec.Vec Std.U8) (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if j < n
+  then
+    let i1 ← j * width
+    let i2 ← i1 + i
+    let i3 ← Slice.index_usize ys i2
+    let col1 ← alloc.vec.Vec.push col i3
+    let j1 ← j + 1#usize
+    sharing.column_loop ys n width i col1 j1
+  else ok col
+partial_fixpoint
+
+/-- [keyshare_core::sharing::column]:
+    Source: 'core/src/sharing.rs', lines 314:0-322:1 -/
+@[reducible]
+def sharing.column
+  (ys : Slice Std.U8) (n : Std.Usize) (width : Std.Usize) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  sharing.column_loop ys n width i (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::sharing::decode_column]: loop 0:
+    Source: 'core/src/sharing.rs', lines 338:4-343:5 -/
+@[rust_loop]
+def sharing.decode_column_loop
+  (xs : Slice Std.U8) (bad : Array Bool 256#usize) (col : alloc.vec.Vec Std.U8)
+  (f : alloc.vec.Vec Std.U8) (j : Std.Usize) :
+  Result (Array Bool 256#usize)
+  := do
+  let i := Slice.len xs
+  if j < i
+  then
+    let s := alloc.vec.Vec.deref f
+    let i1 ← Slice.index_usize xs j
+    let i2 ← poly.eval s i1
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) col j
+    let bad1 ←
+      if i2 != i3
+      then do
+           let i4 ← lift (UScalar.cast .Usize i1)
+           Array.update bad i4 true
+      else ok bad
+    let j1 ← j + 1#usize
+    sharing.decode_column_loop xs bad1 col f j1
+  else ok bad
+partial_fixpoint
+
+/-- [keyshare_core::sharing::decode_column]:
+    Source: 'core/src/sharing.rs', lines 327:0-347:1 -/
+def sharing.decode_column
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (width : Std.Usize) (i : Std.Usize)
+  (t : Std.Usize) (bad : Array Bool 256#usize) :
+  Result ((Option Std.U8) × (Array Bool 256#usize))
+  := do
+  let i1 := Slice.len xs
+  let col ← sharing.column ys i1 width i
+  let s := alloc.vec.Vec.deref col
+  let o ← poly.berlekamp_welch xs s t
+  match o with
+  | none =>
+    let (s1, _) ← lift (alloc.vec.Vec.deref_mut col)
+    let _ ← sharing.wipe s1
+    ok (none, bad)
+  | some f =>
+    let s1 := alloc.vec.Vec.deref f
+    let s2 ← poly.eval s1 0#u8
+    let bad1 ← sharing.decode_column_loop xs bad col f 0#usize
+    let (s3, _) ← lift (alloc.vec.Vec.deref_mut col)
+    let _ ← sharing.wipe s3
+    let (s4, _) ← lift (alloc.vec.Vec.deref_mut f)
+    let _ ← sharing.wipe s4
+    ok (some s2, bad1)
+
+/-- [keyshare_core::sharing::marked]: loop 0:
+    Source: 'core/src/sharing.rs', lines 353:4-358:5 -/
+@[rust_loop]
+def sharing.marked_loop
+  (bad : Array Bool 256#usize) (out : alloc.vec.Vec Std.U8) (x : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if x < 256#usize
+  then
+    let b ← Array.index_usize bad x
+    let out1 ←
+      if b
+      then do
+           let i ← lift (UScalar.cast .U8 x)
+           alloc.vec.Vec.push out i
+      else ok out
+    let x1 ← x + 1#usize
+    sharing.marked_loop bad out1 x1
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::sharing::marked]:
+    Source: 'core/src/sharing.rs', lines 350:0-360:1 -/
+@[reducible]
+def sharing.marked
+  (bad : Array Bool 256#usize) : Result (alloc.vec.Vec Std.U8) := do
+  sharing.marked_loop bad (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::sharing::decode]: loop 0:
+    Source: 'core/src/sharing.rs', lines 368:4-384:1 -/
+@[rust_loop]
+def sharing.decode_loop
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (t : Std.Usize) (width : Std.Usize)
+  (bad : Array Bool 256#usize) (secret : alloc.vec.Vec Std.U8) (i : Std.Usize)
+  :
+  Result (core.result.Result sharing.Combined sharing.Error)
+  := do
+  if i < width
+  then
+    let (o, bad1) ← sharing.decode_column xs ys width i t bad
+    match o with
+    | none =>
+      let (s, _) ← lift (alloc.vec.Vec.deref_mut secret)
+      let _ ← sharing.wipe s
+      ok (core.result.Result.Err sharing.Error.Inconsistent)
+    | some s =>
+      let secret1 ← alloc.vec.Vec.push secret s
+      let i1 ← i + 1#usize
+      sharing.decode_loop xs ys t width bad1 secret1 i1
+  else
+    let bad_shares ← sharing.marked bad
+    let i1 := alloc.vec.Vec.len bad_shares
+    let i2 := Slice.len xs
+    let i3 ← i2 - t
+    let i4 ← i3 / 2#usize
+    if i1 > i4
+    then
+      let (s, _) ← lift (alloc.vec.Vec.deref_mut secret)
+      let _ ← sharing.wipe s
+      ok (core.result.Result.Err sharing.Error.Inconsistent)
+    else ok (core.result.Result.Ok { secret, bad_shares })
+partial_fixpoint
+
+/-- [keyshare_core::sharing::decode]:
+    Source: 'core/src/sharing.rs', lines 364:0-384:1 -/
+def sharing.decode
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (t : Std.Usize) (width : Std.Usize) :
+  Result (core.result.Result sharing.Combined sharing.Error)
+  := do
+  let bad := Array.repeat 256#usize false
+  sharing.decode_loop xs ys t width bad (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::sharing::combine_shamir]:
+    Source: 'core/src/sharing.rs', lines 387:0-415:1 -/
+def sharing.combine_shamir
+  (bytes : Slice Std.U8) (n : Std.Usize) (len : Std.Usize)
+  (threshold : Option Std.Usize) :
+  Result (core.result.Result sharing.Combined sharing.Error)
+  := do
+  let r ← sharing.points bytes n len
+  match r with
+  | core.result.Result.Ok xs =>
+    let t ← match threshold with
+              | none => ok n
+              | some t1 => ok t1
+    if t = 0#usize
+    then ok (core.result.Result.Err (sharing.Error.NotEnough n t))
+    else
+      if n < t
+      then ok (core.result.Result.Err (sharing.Error.NotEnough n t))
+      else
+        let width ← len - 2#usize
+        let ys ← sharing.gather bytes n len 2#usize
+        let s := alloc.vec.Vec.deref xs
+        let s1 := alloc.vec.Vec.deref ys
+        let b ← sharing.consistent s s1 t width
+        if b
+        then
+          let s2 := alloc.vec.Vec.deref xs
+          let base ← sharing.prefix s2 t
+          let s3 := alloc.vec.Vec.deref base
+          let s4 := alloc.vec.Vec.deref ys
+          let secret ← shamir.recover_at s3 s4 width 0#u8
+          let (s5, _) ← lift (alloc.vec.Vec.deref_mut ys)
+          let _ ← sharing.wipe s5
+          ok (core.result.Result.Ok
+            { secret, bad_shares := (alloc.vec.Vec.new Std.U8) })
+        else
+          let s2 := alloc.vec.Vec.deref xs
+          let s3 := alloc.vec.Vec.deref ys
+          let r1 ← sharing.decode s2 s3 t width
+          let (s4, _) ← lift (alloc.vec.Vec.deref_mut ys)
+          let _ ← sharing.wipe s4
+          ok r1
+  | core.result.Result.Err e => ok (core.result.Result.Err e)
+
 /-- [keyshare_core::xor::combine]: loop 0:
     Source: 'core/src/xor.rs', lines 40:4-43:5
     Visibility: public -/
@@ -1098,5 +1811,64 @@ def xor.combine
     let i := Slice.len shares
     let count ← i / width
     xor.combine_loop1 shares width out count 0#usize
+
+/-- [keyshare_core::sharing::combine_xor]:
+    Source: 'core/src/sharing.rs', lines 418:0-435:1 -/
+def sharing.combine_xor
+  (bytes : Slice Std.U8) (n : Std.Usize) (len : Std.Usize)
+  (threshold : Option Std.Usize) :
+  Result (core.result.Result sharing.Combined sharing.Error)
+  := do
+  match threshold with
+  | none =>
+    let width ← len - 1#usize
+    let ys ← sharing.gather bytes n len 1#usize
+    let s := alloc.vec.Vec.deref ys
+    let secret ← xor.combine s width
+    let (s1, _) ← lift (alloc.vec.Vec.deref_mut ys)
+    let _ ← sharing.wipe s1
+    ok (core.result.Result.Ok
+      { secret, bad_shares := (alloc.vec.Vec.new Std.U8) })
+  | some t =>
+    if n < t
+    then ok (core.result.Result.Err (sharing.Error.NotEnough n t))
+    else
+      let width ← len - 1#usize
+      let ys ← sharing.gather bytes n len 1#usize
+      let s := alloc.vec.Vec.deref ys
+      let secret ← xor.combine s width
+      let (s1, _) ← lift (alloc.vec.Vec.deref_mut ys)
+      let _ ← sharing.wipe s1
+      ok (core.result.Result.Ok
+        { secret, bad_shares := (alloc.vec.Vec.new Std.U8) })
+
+/-- [keyshare_core::sharing::combine]:
+    Source: 'core/src/sharing.rs', lines 445:0-467:1
+    Visibility: public -/
+def sharing.combine
+  (bytes : Slice Std.U8) (lens : Slice Std.Usize)
+  (threshold : Option Std.Usize) :
+  Result (core.result.Result sharing.Combined sharing.Error)
+  := do
+  let n := Slice.len lens
+  if n = 0#usize
+  then
+    match threshold with
+    | none =>
+      ok (core.result.Result.Err (sharing.Error.NotEnough 0#usize 1#usize))
+    | some t => ok (core.result.Result.Err (sharing.Error.NotEnough 0#usize t))
+  else
+    let r ← sharing.check_lengths bytes lens
+    match r with
+    | core.result.Result.Ok len =>
+      let r1 ← sharing.check_headers bytes n len
+      match r1 with
+      | core.result.Result.Ok _ =>
+        let i ← Slice.index_usize bytes 0#usize
+        if i = sharing.XOR
+        then sharing.combine_xor bytes n len threshold
+        else sharing.combine_shamir bytes n len threshold
+      | core.result.Result.Err e => ok (core.result.Result.Err e)
+    | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 end keyshare_core

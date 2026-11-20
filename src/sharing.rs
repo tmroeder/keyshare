@@ -3,22 +3,16 @@
 //! Share bytes use the Go keyshare layout, so Go shares can be read directly:
 //! XOR shares are `[0, data...]` and Shamir shares are `[1, x, data...]`.
 //!
-//! Every byte of the secret gets its own Shamir instance with independent,
-//! uniformly random coefficients. `proofs/V2/Sharing.lean` proves that any t-1
-//! shares then carry no information about the secret.
+//! The work is done in `keyshare_core::sharing`, which the Lean proofs cover
+//! (`proofs/aeneas/Spec.lean`). This module only reads the randomness, wraps
+//! the shares and translates errors.
 
-use crate::error::{Error, Result, format_err};
-use crate::poly::{berlekamp_welch, dot, eval, lagrange_at};
+use crate::error::{Error, Result};
 use crate::rng::Random;
-use zeroize::{Zeroize, Zeroizing};
+use keyshare_core::sharing as core;
+use zeroize::Zeroizing;
 
-/// Share type byte for XOR shares.
-pub const XOR: u8 = 0;
-/// Share type byte for Shamir threshold shares.
-pub const THRESHOLD: u8 = 1;
-/// Maximum number of Shamir shares: the evaluation points are 1..=255, since
-/// the point 0 holds the secret.
-pub const MAX_SHARES: usize = 255;
+pub use keyshare_core::sharing::{MAX_SHARES, THRESHOLD, XOR};
 
 /// One share, as stored.
 #[derive(Clone, PartialEq, Eq)]
@@ -38,23 +32,35 @@ impl std::fmt::Debug for Share {
     }
 }
 
+/// The error for a core sharing error.
+fn error(e: core::Error) -> Error {
+    match e {
+        core::Error::NoShares => Error::Invalid("need at least one share".into()),
+        core::Error::ZeroThreshold => Error::Invalid("the threshold must be at least 1".into()),
+        core::Error::TooManyShares => {
+            Error::Invalid(format!("can't create more than {MAX_SHARES} shares"))
+        }
+        core::Error::ThresholdTooLarge => {
+            Error::Invalid("the threshold can't exceed the number of shares".into())
+        }
+        core::Error::WrongRandomLength => Error::Invalid("wrong amount of randomness".into()),
+        core::Error::EmptyShare => Error::Format("empty share".into()),
+        core::Error::UnknownKind(t) => Error::Format(format!("unknown share type {t}")),
+        core::Error::TooShort => Error::Format("threshold share is too short".into()),
+        core::Error::ZeroPoint => Error::Format("invalid share number 0".into()),
+        core::Error::MixedKinds => Error::Format("can't mix XOR and threshold shares".into()),
+        core::Error::LengthMismatch => Error::Format("the shares have different lengths".into()),
+        core::Error::Duplicate(x) => Error::Format(format!("share {x} was given twice")),
+        core::Error::NotEnough { have, need } => Error::NotEnoughShares { have, need },
+        core::Error::Inconsistent => Error::InconsistentShares,
+    }
+}
+
 impl Share {
     /// Parses and validates the share header.
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Share> {
         let bytes = Zeroizing::new(bytes);
-        match bytes.first() {
-            Some(&XOR) => {}
-            Some(&THRESHOLD) => {
-                if bytes.len() < 2 {
-                    return format_err("threshold share is too short");
-                }
-                if bytes[1] == 0 {
-                    return format_err("invalid share number 0");
-                }
-            }
-            Some(t) => return format_err(format!("unknown share type {t}")),
-            None => return format_err("empty share"),
-        }
+        core::check_share(&bytes).map_err(error)?;
         Ok(Share { bytes })
     }
 
@@ -67,60 +73,36 @@ impl Share {
     pub fn x(&self) -> Option<u8> {
         (self.kind() == THRESHOLD).then(|| self.bytes[1])
     }
+}
 
-    fn data(&self) -> &[u8] {
-        &self.bytes[if self.kind() == THRESHOLD { 2 } else { 1 }..]
-    }
+/// Wraps the core's shares.
+fn wrap(shares: Vec<Vec<u8>>) -> Vec<Share> {
+    shares
+        .into_iter()
+        .map(|b| Share {
+            bytes: Zeroizing::new(b),
+        })
+        .collect()
 }
 
 /// Splits `secret` into `n` XOR shares, all of which are needed.
 pub fn split_xor(secret: &[u8], n: usize, rng: &mut dyn Random) -> Result<Vec<Share>> {
     if n == 0 {
-        return Err(Error::Invalid("need at least one share".into()));
+        return Err(error(core::Error::NoShares));
     }
-    let width = secret.len();
-    let mut randoms = Zeroizing::new(vec![0u8; width * (n - 1)]);
+    let mut randoms = Zeroizing::new(vec![0u8; core::xor_random_len(secret.len(), n)]);
     rng.fill(&mut randoms)?;
-    let mut shares = Vec::with_capacity(n);
-    for j in 0..n - 1 {
-        let mut s = Zeroizing::new(vec![XOR]);
-        s.extend_from_slice(&randoms[j * width..(j + 1) * width]);
-        shares.push(Share { bytes: s });
-    }
-    let tail = Zeroizing::new(keyshare_core::xor::last_share(secret, &randoms));
-    let mut last = Zeroizing::new(vec![XOR]);
-    last.extend_from_slice(&tail);
-    shares.push(Share { bytes: last });
-    Ok(shares)
+    Ok(wrap(core::split_xor(secret, &randoms, n).map_err(error)?))
 }
 
 /// Splits `secret` into `n` Shamir shares, any `t` of which recover it.
 pub fn split_shamir(secret: &[u8], t: usize, n: usize, rng: &mut dyn Random) -> Result<Vec<Share>> {
     if t == 0 {
-        return Err(Error::Invalid("the threshold must be at least 1".into()));
+        return Err(error(core::Error::ZeroThreshold));
     }
-    if n > MAX_SHARES {
-        return Err(Error::Invalid(format!(
-            "can't create more than {MAX_SHARES} shares"
-        )));
-    }
-    if t > n {
-        return Err(Error::Invalid(
-            "the threshold can't exceed the number of shares".into(),
-        ));
-    }
-    let m = t - 1;
-    let mut coeffs = Zeroizing::new(vec![0u8; secret.len() * m]);
+    let mut coeffs = Zeroizing::new(vec![0u8; core::shamir_random_len(secret.len(), t)]);
     rng.fill(&mut coeffs)?;
-    let mut shares = Vec::with_capacity(n);
-    for x in 1..=n as u8 {
-        let data = Zeroizing::new(keyshare_core::shamir::share_at(secret, &coeffs, m, x));
-        let mut b = Zeroizing::new(Vec::with_capacity(secret.len() + 2));
-        b.extend_from_slice(&[THRESHOLD, x]);
-        b.extend_from_slice(&data);
-        shares.push(Share { bytes: b });
-    }
-    Ok(shares)
+    Ok(wrap(core::split_shamir(secret, &coeffs, t, n).map_err(error)?))
 }
 
 /// The result of combining shares.
@@ -132,107 +114,21 @@ pub struct Combined {
 }
 
 /// Combines shares. For Shamir shares, `threshold` is the t they were made
-/// with if known: with more than t shares, up to (m - t) / 2 corrupted shares
+/// with if known: with more than t shares, up to (n - t) / 2 corrupted shares
 /// are found and corrected for. If the threshold isn't known (shares from the
 /// Go version carry no header), all shares are interpolated together.
 pub fn combine(shares: &[Share], threshold: Option<usize>) -> Result<Combined> {
-    let Some(first) = shares.first() else {
-        return Err(Error::NotEnoughShares {
-            have: 0,
-            need: threshold.unwrap_or(1),
-        });
-    };
-    let len = first.bytes.len();
+    let mut bytes = Zeroizing::new(Vec::new());
+    let mut lens = Vec::with_capacity(shares.len());
     for s in shares {
-        if s.kind() != first.kind() {
-            return format_err("can't mix XOR and threshold shares");
-        }
-        if s.bytes.len() != len {
-            return format_err("the shares have different lengths");
-        }
+        bytes.extend_from_slice(&s.bytes);
+        lens.push(s.bytes.len());
     }
-    if first.kind() == XOR {
-        if let Some(t) = threshold
-            && shares.len() < t
-        {
-            return Err(Error::NotEnoughShares {
-                have: shares.len(),
-                need: t,
-            });
-        }
-        let mut flat = Zeroizing::new(Vec::with_capacity(shares.len() * (len - 1)));
-        for s in shares {
-            flat.extend_from_slice(s.data());
-        }
-        let secret = Zeroizing::new(keyshare_core::xor::combine(&flat, len - 1));
-        return Ok(Combined {
-            secret,
-            bad_shares: Vec::new(),
-        });
-    }
-
-    let mut seen = [false; 256];
-    let mut xs = Vec::with_capacity(shares.len());
-    for s in shares {
-        let x = s.x().expect("threshold share");
-        if seen[x as usize] {
-            return format_err(format!("share {x} was given twice"));
-        }
-        seen[x as usize] = true;
-        xs.push(x);
-    }
-    let t = threshold.unwrap_or(shares.len());
-    if t == 0 || shares.len() < t {
-        return Err(Error::NotEnoughShares {
-            have: shares.len(),
-            need: t,
-        });
-    }
-    let width = len - 2;
-    let column = |i: usize| -> Zeroizing<Vec<u8>> {
-        Zeroizing::new(shares.iter().map(|s| s.data()[i]).collect())
-    };
-
-    // Fast path: interpolate from the first t shares and check the rest.
-    let base = &xs[..t];
-    let lambda0 = lagrange_at(base, 0);
-    let checks: Vec<Vec<u8>> = xs[t..].iter().map(|&x| lagrange_at(base, x)).collect();
-    let mut secret = Zeroizing::new(vec![0u8; width]);
-    let mut diff = 0u8;
-    for (i, out) in secret.iter_mut().enumerate() {
-        let col = column(i);
-        *out = dot(&col[..t], &lambda0);
-        for (e, l) in checks.iter().enumerate() {
-            diff |= dot(&col[..t], l) ^ col[t + e];
-        }
-    }
-    if diff == 0 {
-        return Ok(Combined {
-            secret,
-            bad_shares: Vec::new(),
-        });
-    }
-
-    // Some share is corrupted: decode each byte position with
-    // Berlekamp–Welch and collect the shares that disagree.
-    let max_bad = (shares.len() - t) / 2;
-    let mut bad = [false; 256];
-    for (i, out) in secret.iter_mut().enumerate() {
-        let col = column(i);
-        let f = Zeroizing::new(berlekamp_welch(&xs, &col, t).ok_or(Error::InconsistentShares)?);
-        *out = f[0];
-        for (j, &x) in xs.iter().enumerate() {
-            if eval(&f, x) != col[j] {
-                bad[x as usize] = true;
-            }
-        }
-    }
-    let bad_shares: Vec<u8> = (0..=255u8).filter(|&x| bad[x as usize]).collect();
-    if bad_shares.len() > max_bad {
-        secret.zeroize();
-        return Err(Error::InconsistentShares);
-    }
-    Ok(Combined { secret, bad_shares })
+    let c = core::combine(&bytes, &lens, threshold).map_err(error)?;
+    Ok(Combined {
+        secret: Zeroizing::new(c.secret),
+        bad_shares: c.bad_shares,
+    })
 }
 
 #[cfg(test)]

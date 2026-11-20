@@ -34,7 +34,13 @@ pub fn share_at(secret: &[u8], coeffs: &[u8], m: usize, x: u8) -> Vec<u8> {
 /// value at 0 of the polynomial through `(xs[j], ys[j * width + i])`, so with
 /// exactly `t` shares (distinct points) it is `secret[i]`.
 pub fn recover(xs: &[u8], ys: &[u8], width: usize) -> Vec<u8> {
-    let l = lagrange_at(xs, 0);
+    recover_at(xs, ys, width, 0)
+}
+
+/// Like [`recover`], but evaluates at `x` instead of 0: with `t` shares at
+/// distinct points, the result is the data of share number `x`.
+pub fn recover_at(xs: &[u8], ys: &[u8], width: usize, x: u8) -> Vec<u8> {
+    let l = lagrange_at(xs, x);
     let mut out: Vec<u8> = Vec::new();
     let mut i = 0;
     while i < width {

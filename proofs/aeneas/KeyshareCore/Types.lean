@@ -20,4 +20,31 @@ set_option maxRecDepth 2048
 
 namespace keyshare_core
 
+/-- [keyshare_core::sharing::Error]
+    Source: 'core/src/sharing.rs', lines 29:0-59:1
+    Visibility: public -/
+@[discriminant isize]
+inductive sharing.Error where
+| NoShares : sharing.Error
+| ZeroThreshold : sharing.Error
+| TooManyShares : sharing.Error
+| ThresholdTooLarge : sharing.Error
+| WrongRandomLength : sharing.Error
+| EmptyShare : sharing.Error
+| UnknownKind : Std.U8 → sharing.Error
+| TooShort : sharing.Error
+| ZeroPoint : sharing.Error
+| MixedKinds : sharing.Error
+| LengthMismatch : sharing.Error
+| Duplicate : Std.U8 → sharing.Error
+| NotEnough : Std.Usize → Std.Usize → sharing.Error
+| Inconsistent : sharing.Error
+
+/-- [keyshare_core::sharing::Combined]
+    Source: 'core/src/sharing.rs', lines 62:0-68:1
+    Visibility: public -/
+structure sharing.Combined where
+  secret : alloc.vec.Vec Std.U8
+  bad_shares : alloc.vec.Vec Std.U8
+
 end keyshare_core

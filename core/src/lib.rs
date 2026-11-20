@@ -6,6 +6,8 @@
 //! * [`poly`]: polynomial evaluation, Lagrange interpolation and
 //!   Berlekamp–Welch decoding over GF(2^8).
 //! * [`shamir`] and [`xor`]: the arithmetic of the two sharing schemes.
+//! * [`sharing`]: splitting a secret into shares and combining them, in the
+//!   share layout keyshare stores.
 //!
 //! The code is written in the subset of Rust that Aeneas translates to Lean
 //! (plain `while` loops and indexing; no closures, iterator chains, trait
@@ -19,7 +21,10 @@
 #![allow(
     clippy::manual_swap,
     clippy::needless_range_loop,
-    clippy::question_mark
+    clippy::question_mark,
+    clippy::collapsible_match,
+    clippy::single_match,
+    clippy::manual_unwrap_or
 )]
 
 extern crate alloc;
@@ -27,4 +32,5 @@ extern crate alloc;
 pub mod gf;
 pub mod poly;
 pub mod shamir;
+pub mod sharing;
 pub mod xor;
