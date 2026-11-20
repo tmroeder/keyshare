@@ -20,6 +20,24 @@ set_option maxRecDepth 2048
 
 namespace keyshare_core
 
+/-- Trait declaration: [keyshare_core::container::Primitives]
+    Source: 'core/src/container.rs', lines 33:0-38:1
+    Visibility: public -/
+structure container.Primitives (Self : Type _) where
+  aes256_block : Self → Slice Std.U8 → Slice Std.U8 → Result
+    (alloc.vec.Vec Std.U8)
+  hmac_sha512 : Self → Slice Std.U8 → Slice Std.U8 → Result
+    (alloc.vec.Vec Std.U8)
+
+/-- [keyshare_core::container::Error]
+    Source: 'core/src/container.rs', lines 41:0-49:1
+    Visibility: public -/
+@[discriminant isize]
+inductive container.Error where
+| NotAContainer : container.Error
+| WrongKeyLength : container.Error
+| Authentication : container.Error
+
 /-- [keyshare_core::fec::Error]
     Source: 'core/src/fec.rs', lines 28:0-37:1
     Visibility: public -/

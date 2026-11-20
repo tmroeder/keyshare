@@ -21,6 +21,492 @@ set_option maxRecDepth 2048
 
 namespace keyshare_core
 
+/-- [keyshare_core::container::ID_LEN]
+    Source: 'core/src/container.rs', lines 20:0-20:28
+    Visibility: public -/
+@[global_simps, irreducible] def container.ID_LEN : Std.Usize := 5#usize
+
+/-- [keyshare_core::container::IV_LEN]
+    Source: 'core/src/container.rs', lines 22:0-22:29
+    Visibility: public -/
+@[global_simps, irreducible] def container.IV_LEN : Std.Usize := 16#usize
+
+/-- [keyshare_core::container::TAG_LEN]
+    Source: 'core/src/container.rs', lines 24:0-24:30
+    Visibility: public -/
+@[global_simps, irreducible] def container.TAG_LEN : Std.Usize := 64#usize
+
+/-- [keyshare_core::container::KEY_MATERIAL_LEN]
+    Source: 'core/src/container.rs', lines 26:0-26:39
+    Visibility: public -/
+@[global_simps, irreducible]
+def container.KEY_MATERIAL_LEN : Std.Usize := 32#usize
+
+/-- [keyshare_core::container::AES_KEY_LEN]
+    Source: 'core/src/container.rs', lines 28:0-28:34
+    Visibility: public -/
+@[global_simps, irreducible] def container.AES_KEY_LEN : Std.Usize := 32#usize
+
+/-- [keyshare_core::container::HEADER_LEN]
+    Source: 'core/src/container.rs', lines 30:0-30:50
+    Visibility: public -/
+@[global_simps, irreducible]
+def container.HEADER_LEN : Result Std.Usize := do
+  let i ← 4#usize + container.ID_LEN
+  i + container.IV_LEN
+
+/-- [keyshare_core::container::magic]:
+    Source: 'core/src/container.rs', lines 52:0-59:1
+    Visibility: public -/
+def container.magic : Result (alloc.vec.Vec Std.U8) := do
+  let m ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U8) 75#u8
+  let m1 ← alloc.vec.Vec.push m 83#u8
+  let m2 ← alloc.vec.Vec.push m1 67#u8
+  alloc.vec.Vec.push m2 50#u8
+
+/-- [keyshare_core::container::from_bytes]: loop 0:
+    Source: 'core/src/container.rs', lines 65:4-68:5 -/
+@[rust_loop]
+def container.from_bytes_loop
+  (bytes : Slice Std.U8) (v : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := Slice.len bytes
+  if i < i1
+  then
+    let i2 ← Slice.index_usize bytes i
+    let v1 ← alloc.vec.Vec.push v i2
+    let i3 ← i + 1#usize
+    container.from_bytes_loop bytes v1 i3
+  else ok v
+partial_fixpoint
+
+/-- [keyshare_core::container::from_bytes]:
+    Source: 'core/src/container.rs', lines 62:0-70:1 -/
+@[reducible]
+def container.from_bytes
+  (bytes : Slice Std.U8) : Result (alloc.vec.Vec Std.U8) := do
+  container.from_bytes_loop bytes (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::container::enc_label]:
+    Source: 'core/src/container.rs', lines 73:0-75:1
+    Visibility: public -/
+def container.enc_label : Result (alloc.vec.Vec Std.U8) := do
+  let s ←
+    lift (Array.to_slice
+      (Array.make 28#usize [
+        107#u8, 101#u8, 121#u8, 115#u8, 104#u8, 97#u8, 114#u8, 101#u8, 32#u8,
+        118#u8, 50#u8, 58#u8, 32#u8, 65#u8, 69#u8, 83#u8, 45#u8, 50#u8, 53#u8,
+        54#u8, 45#u8, 67#u8, 84#u8, 82#u8, 32#u8, 107#u8, 101#u8, 121#u8
+        ]))
+  container.from_bytes s
+
+/-- [keyshare_core::container::mac_label]:
+    Source: 'core/src/container.rs', lines 78:0-80:1
+    Visibility: public -/
+def container.mac_label : Result (alloc.vec.Vec Std.U8) := do
+  let s ←
+    lift (Array.to_slice
+      (Array.make 28#usize [
+        107#u8, 101#u8, 121#u8, 115#u8, 104#u8, 97#u8, 114#u8, 101#u8, 32#u8,
+        118#u8, 50#u8, 58#u8, 32#u8, 72#u8, 77#u8, 65#u8, 67#u8, 45#u8, 83#u8,
+        72#u8, 65#u8, 53#u8, 49#u8, 50#u8, 32#u8, 107#u8, 101#u8, 121#u8
+        ]))
+  container.from_bytes s
+
+/-- [keyshare_core::container::mac_domain]:
+    Source: 'core/src/container.rs', lines 83:0-85:1
+    Visibility: public -/
+def container.mac_domain : Result (alloc.vec.Vec Std.U8) := do
+  let s ←
+    lift (Array.to_slice
+      (Array.make 23#usize [
+        107#u8, 101#u8, 121#u8, 115#u8, 104#u8, 97#u8, 114#u8, 101#u8, 32#u8,
+        118#u8, 50#u8, 58#u8, 32#u8, 99#u8, 111#u8, 110#u8, 116#u8, 97#u8,
+        105#u8, 110#u8, 101#u8, 114#u8, 0#u8
+        ]))
+  container.from_bytes s
+
+/-- [keyshare_core::container::concat]: loop 0:
+    Source: 'core/src/container.rs', lines 91:4-94:5 -/
+@[rust_loop]
+def container.concat_loop
+  (b : Slice Std.U8) (v : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := Slice.len b
+  if i < i1
+  then
+    let i2 ← Slice.index_usize b i
+    let v1 ← alloc.vec.Vec.push v i2
+    let i3 ← i + 1#usize
+    container.concat_loop b v1 i3
+  else ok v
+partial_fixpoint
+
+/-- [keyshare_core::container::concat]:
+    Source: 'core/src/container.rs', lines 88:0-96:1 -/
+def container.concat
+  (a : Slice Std.U8) (b : Slice Std.U8) : Result (alloc.vec.Vec Std.U8) := do
+  let v ← container.from_bytes a
+  container.concat_loop b v 0#usize
+
+/-- [keyshare_core::container::sub]: loop 0:
+    Source: 'core/src/container.rs', lines 102:4-105:5 -/
+@[rust_loop]
+def container.sub_loop
+  (bytes : Slice Std.U8) (start : Std.Usize) (len : Std.Usize)
+  (v : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if i < len
+  then
+    let i1 ← start + i
+    let i2 ← Slice.index_usize bytes i1
+    let v1 ← alloc.vec.Vec.push v i2
+    let i3 ← i + 1#usize
+    container.sub_loop bytes start len v1 i3
+  else ok v
+partial_fixpoint
+
+/-- [keyshare_core::container::sub]:
+    Source: 'core/src/container.rs', lines 99:0-107:1 -/
+@[reducible]
+def container.sub
+  (bytes : Slice Std.U8) (start : Std.Usize) (len : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  container.sub_loop bytes start len (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::container::wipe]: loop 0:
+    Source: 'core/src/container.rs', lines 112:4-115:5 -/
+@[rust_loop]
+def container.wipe_loop
+  (v : Slice Std.U8) (i : Std.Usize) : Result (Slice Std.U8) := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let s ← Slice.update v i 0#u8
+    let i2 ← i + 1#usize
+    container.wipe_loop s i2
+  else ok v
+partial_fixpoint
+
+/-- [keyshare_core::container::wipe]:
+    Source: 'core/src/container.rs', lines 110:0-116:1 -/
+@[reducible]
+def container.wipe (v : Slice Std.U8) : Result (Slice Std.U8) := do
+  container.wipe_loop v 0#usize
+
+/-- [keyshare_core::container::derive_keys]:
+    Source: 'core/src/container.rs', lines 119:0-125:1
+    Visibility: public -/
+def container.derive_keys
+  {P : Type _} (PrimitivesInst : container.Primitives P) (p : P)
+  (material : Slice Std.U8) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U8))
+  := do
+  let v ← container.enc_label
+  let s := alloc.vec.Vec.deref v
+  let full ← PrimitivesInst.hmac_sha512 p material s
+  let s1 := alloc.vec.Vec.deref full
+  let aes_key ← container.sub s1 0#usize container.AES_KEY_LEN
+  let (s2, _) ← lift (alloc.vec.Vec.deref_mut full)
+  let _ ← container.wipe s2
+  let v1 ← container.mac_label
+  let s3 := alloc.vec.Vec.deref v1
+  let mac_key ← PrimitivesInst.hmac_sha512 p material s3
+  ok (aes_key, mac_key)
+
+/-- [keyshare_core::container::increment]: loop 0:
+    Source: 'core/src/container.rs', lines 131:4-141:5 -/
+@[rust_loop]
+def container.increment_loop
+  (counter : Slice Std.U8) (carry : Bool) (i : Std.Usize) :
+  Result (Slice Std.U8)
+  := do
+  if i > 0#usize
+  then
+    let i1 ← i - 1#usize
+    if carry
+    then
+      let i2 ← Slice.index_usize counter i1
+      if i2 = 255#u8
+      then
+        let s ← Slice.update counter i1 0#u8
+        container.increment_loop s carry i1
+      else
+        let i3 ← i2 + 1#u8
+        let s ← Slice.update counter i1 i3
+        container.increment_loop s false i1
+    else container.increment_loop counter carry i1
+  else ok counter
+partial_fixpoint
+
+/-- [keyshare_core::container::increment]:
+    Source: 'core/src/container.rs', lines 128:0-142:1 -/
+@[reducible]
+def container.increment (counter : Slice Std.U8) : Result (Slice Std.U8) := do
+  container.increment_loop counter true container.IV_LEN
+
+/-- [keyshare_core::container::keystream]: loop 1:
+    Source: 'core/src/container.rs', lines 151:8-154:9
+    Visibility: public -/
+@[rust_loop]
+def container.keystream_loop0_loop0
+  (n : Std.Usize) (out : alloc.vec.Vec Std.U8) (block : alloc.vec.Vec Std.U8)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if i < container.IV_LEN
+  then
+    let i1 := alloc.vec.Vec.len out
+    if i1 < n
+    then
+      let i2 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+          block i
+      let out1 ← alloc.vec.Vec.push out i2
+      let i3 ← i + 1#usize
+      container.keystream_loop0_loop0 n out1 block i3
+    else ok out
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::container::keystream]: loop 0:
+    Source: 'core/src/container.rs', lines 148:4-157:5
+    Visibility: public -/
+@[rust_loop]
+def container.keystream_loop0
+  {P : Type _} (PrimitivesInst : container.Primitives P) (p : P)
+  (key : Slice Std.U8) (n : Std.Usize) (out : alloc.vec.Vec Std.U8)
+  (counter : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i := alloc.vec.Vec.len out
+  if i < n
+  then
+    let s := alloc.vec.Vec.deref counter
+    let block ← PrimitivesInst.aes256_block p key s
+    let out1 ← container.keystream_loop0_loop0 n out block 0#usize
+    let (s1, _) ← lift (alloc.vec.Vec.deref_mut block)
+    let _ ← container.wipe s1
+    let (s2, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut counter)
+    let s3 ← container.increment s2
+    let counter1 := deref_mut_back s3
+    container.keystream_loop0 PrimitivesInst p key n out1 counter1
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::container::keystream]:
+    Source: 'core/src/container.rs', lines 145:0-159:1
+    Visibility: public -/
+def container.keystream
+  {P : Type _} (PrimitivesInst : container.Primitives P) (p : P)
+  (key : Slice Std.U8) (iv : Slice Std.U8) (n : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let counter ← container.sub iv 0#usize container.IV_LEN
+  container.keystream_loop0 PrimitivesInst p key n (alloc.vec.Vec.new Std.U8)
+    counter
+
+/-- [keyshare_core::container::xor]: loop 0:
+    Source: 'core/src/container.rs', lines 165:4-168:5
+    Visibility: public -/
+@[rust_loop]
+def container.xor_loop
+  (data : Slice Std.U8) (ks : Slice Std.U8) (out : alloc.vec.Vec Std.U8)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := Slice.len data
+  if i < i1
+  then
+    let i2 ← Slice.index_usize data i
+    let i3 ← Slice.index_usize ks i
+    let i4 ← lift (i2 ^^^ i3)
+    let out1 ← alloc.vec.Vec.push out i4
+    let i5 ← i + 1#usize
+    container.xor_loop data ks out1 i5
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::container::xor]:
+    Source: 'core/src/container.rs', lines 162:0-170:1
+    Visibility: public -/
+@[reducible]
+def container.xor
+  (data : Slice Std.U8) (ks : Slice Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  container.xor_loop data ks (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::container::equal]: loop 0:
+    Source: 'core/src/container.rs', lines 179:4-182:5
+    Visibility: public -/
+@[rust_loop]
+def container.equal_loop
+  (a : Slice Std.U8) (b : Slice Std.U8) (diff : Std.U8) (i : Std.Usize) :
+  Result Std.U8
+  := do
+  let i1 := Slice.len a
+  if i < i1
+  then
+    let i2 ← Slice.index_usize a i
+    let i3 ← Slice.index_usize b i
+    let i4 ← lift (i2 ^^^ i3)
+    let diff1 ← lift (diff ||| i4)
+    let i5 ← i + 1#usize
+    container.equal_loop a b diff1 i5
+  else ok diff
+partial_fixpoint
+
+/-- [keyshare_core::container::equal]:
+    Source: 'core/src/container.rs', lines 173:0-184:1
+    Visibility: public -/
+def container.equal (a : Slice Std.U8) (b : Slice Std.U8) : Result Bool := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  if i != i1
+  then ok false
+  else let diff ← container.equal_loop a b 0#u8 0#usize
+       ok (diff = 0#u8)
+
+/-- [keyshare_core::container::seal]:
+    Source: 'core/src/container.rs', lines 188:0-199:1
+    Visibility: public -/
+def container.seal
+  {P : Type _} (PrimitivesInst : container.Primitives P) (p : P)
+  (plaintext : Slice Std.U8) (material : Slice Std.U8) (id : Slice Std.U8)
+  (iv : Slice Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let (aes_key, mac_key) ← container.derive_keys PrimitivesInst p material
+  let s := alloc.vec.Vec.deref aes_key
+  let i := Slice.len plaintext
+  let ks ← container.keystream PrimitivesInst p s iv i
+  let s1 := alloc.vec.Vec.deref ks
+  let ct ← container.xor plaintext s1
+  let v ← container.magic
+  let s2 := alloc.vec.Vec.deref v
+  let v1 ← container.concat s2 id
+  let s3 := alloc.vec.Vec.deref v1
+  let header ← container.concat s3 iv
+  let s4 := alloc.vec.Vec.deref header
+  let s5 := alloc.vec.Vec.deref ct
+  let body ← container.concat s4 s5
+  let s6 := alloc.vec.Vec.deref mac_key
+  let v2 ← container.mac_domain
+  let s7 := alloc.vec.Vec.deref v2
+  let s8 := alloc.vec.Vec.deref body
+  let v3 ← container.concat s7 s8
+  let s9 := alloc.vec.Vec.deref v3
+  let tag ← PrimitivesInst.hmac_sha512 p s6 s9
+  let (s10, _) ← lift (alloc.vec.Vec.deref_mut ks)
+  let _ ← container.wipe s10
+  let (s11, _) ← lift (alloc.vec.Vec.deref_mut aes_key)
+  let _ ← container.wipe s11
+  let (s12, _) ← lift (alloc.vec.Vec.deref_mut mac_key)
+  let _ ← container.wipe s12
+  let s13 := alloc.vec.Vec.deref body
+  let s14 := alloc.vec.Vec.deref tag
+  container.concat s13 s14
+
+/-- [keyshare_core::container::looks_like_container]: loop 0:
+    Source: 'core/src/container.rs', lines 209:4-214:5
+    Visibility: public -/
+@[rust_loop]
+def container.looks_like_container_loop
+  (container : Slice Std.U8) (m : alloc.vec.Vec Std.U8) (ok1 : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  if i < 4#usize
+  then
+    let i1 ← Slice.index_usize container i
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) m i
+    let ok2 ← if i1 != i2
+                then ok false
+                else ok ok1
+    let i3 ← i + 1#usize
+    container.looks_like_container_loop container m ok2 i3
+  else ok ok1
+partial_fixpoint
+
+/-- [keyshare_core::container::looks_like_container]:
+    Source: 'core/src/container.rs', lines 202:0-216:1
+    Visibility: public -/
+def container.looks_like_container
+  (container : Slice Std.U8) : Result Bool := do
+  let i := Slice.len container
+  let i1 ← container.HEADER_LEN
+  let i2 ← i1 + container.TAG_LEN
+  if i < i2
+  then ok false
+  else
+    let m ← container.magic
+    container.looks_like_container_loop container m true 0#usize
+
+/-- [keyshare_core::container::open]:
+    Source: 'core/src/container.rs', lines 219:0-245:1
+    Visibility: public -/
+def container.open
+  {P : Type _} (PrimitivesInst : container.Primitives P) (p : P)
+  (container : Slice Std.U8) (material : Slice Std.U8) :
+  Result (core.result.Result (alloc.vec.Vec Std.U8) container.Error)
+  := do
+  let b ← container.looks_like_container container
+  if b
+  then
+    let i := Slice.len material
+    if i != container.KEY_MATERIAL_LEN
+    then ok (core.result.Result.Err container.Error.WrongKeyLength)
+    else
+      let i1 := Slice.len container
+      let body_len ← i1 - container.TAG_LEN
+      let body ← container.sub container 0#usize body_len
+      let tag ← container.sub container body_len container.TAG_LEN
+      let (aes_key, mac_key) ←
+        container.derive_keys PrimitivesInst p material
+      let s := alloc.vec.Vec.deref mac_key
+      let v ← container.mac_domain
+      let s1 := alloc.vec.Vec.deref v
+      let s2 := alloc.vec.Vec.deref body
+      let v1 ← container.concat s1 s2
+      let s3 := alloc.vec.Vec.deref v1
+      let want ← PrimitivesInst.hmac_sha512 p s s3
+      let s4 := alloc.vec.Vec.deref want
+      let s5 := alloc.vec.Vec.deref tag
+      let b1 ← container.equal s4 s5
+      if b1
+      then
+        let i2 ← 4#usize + container.ID_LEN
+        let iv ← container.sub container i2 container.IV_LEN
+        let i3 ← container.HEADER_LEN
+        let ct_len ← body_len - i3
+        let ct ← container.sub container i3 ct_len
+        let s6 := alloc.vec.Vec.deref aes_key
+        let s7 := alloc.vec.Vec.deref iv
+        let ks ← container.keystream PrimitivesInst p s6 s7 ct_len
+        let s8 := alloc.vec.Vec.deref ct
+        let s9 := alloc.vec.Vec.deref ks
+        let plaintext ← container.xor s8 s9
+        let (s10, _) ← lift (alloc.vec.Vec.deref_mut ks)
+        let _ ← container.wipe s10
+        let (s11, _) ← lift (alloc.vec.Vec.deref_mut aes_key)
+        let _ ← container.wipe s11
+        let (s12, _) ← lift (alloc.vec.Vec.deref_mut mac_key)
+        let _ ← container.wipe s12
+        ok (core.result.Result.Ok plaintext)
+      else
+        let (s6, _) ← lift (alloc.vec.Vec.deref_mut aes_key)
+        let _ ← container.wipe s6
+        let (s7, _) ← lift (alloc.vec.Vec.deref_mut mac_key)
+        let _ ← container.wipe s7
+        ok (core.result.Result.Err container.Error.Authentication)
+  else ok (core.result.Result.Err container.Error.NotAContainer)
+
 /-- [keyshare_core::fec::LINE_BYTES]
     Source: 'core/src/fec.rs', lines 23:0-23:33
     Visibility: public -/

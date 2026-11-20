@@ -7,25 +7,20 @@
 //!
 //! Each file gets 32 bytes of fresh random key material; that material is what
 //! gets shared. The AES-256 key and the HMAC key are both derived from all of it
-//! (see [`crate::crypto::derive_keys`]), so a share corrupted anywhere fails the
+//! (see `keyshare_core::container`), so a share corrupted anywhere fails the
 //! MAC instead of decrypting to garbage. The id is random and lets the tool
 //! match shares to their ciphertext; it is covered by the MAC.
+//!
+//! The format is implemented, and proved, in `keyshare_core::container`; this
+//! module draws the randomness and supplies AES-256 and HMAC-SHA512.
 
-use crate::crypto::{IV_LEN, TAG_LEN, aes256_ctr, derive_keys, hmac_sha512, hmac_sha512_verify};
+use crate::crypto::RustCrypto;
 use crate::error::{Error, Result, format_err};
 use crate::rng::Random;
+use keyshare_core::container as core;
 use zeroize::Zeroizing;
 
-/// Container magic.
-pub const MAGIC: &[u8; 4] = b"KSC2";
-/// Length of the file id.
-pub const ID_LEN: usize = 5;
-/// Length of the shared key material.
-pub const KEY_MATERIAL_LEN: usize = 32;
-const HEADER_LEN: usize = MAGIC.len() + ID_LEN + IV_LEN;
-const MAC_DOMAIN: &[u8] = b"keyshare v2: container\0";
-const ENC_LABEL: &str = "keyshare v2: AES-256-CTR key";
-const MAC_LABEL: &str = "keyshare v2: HMAC-SHA512 key";
+pub use keyshare_core::container::{HEADER_LEN, ID_LEN, IV_LEN, KEY_MATERIAL_LEN, TAG_LEN};
 
 /// A file id.
 pub type Id = [u8; ID_LEN];
@@ -39,23 +34,14 @@ pub fn seal(plaintext: &[u8], rng: &mut dyn Random) -> Result<(Vec<u8>, Zeroizin
     rng.fill(&mut id)?;
     let mut iv = [0u8; IV_LEN];
     rng.fill(&mut iv)?;
-
-    let (aes_key, mac_key) = derive_keys(&material, ENC_LABEL, MAC_LABEL);
-    let mut out = Vec::with_capacity(HEADER_LEN + plaintext.len() + TAG_LEN);
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&id);
-    out.extend_from_slice(&iv);
-    out.extend_from_slice(plaintext);
-    aes256_ctr(&aes_key, &iv, &mut out[HEADER_LEN..]);
-    let tag = hmac_sha512(&mac_key[..], &[MAC_DOMAIN, &out]);
-    out.extend_from_slice(&tag);
-    Ok((out, material, id))
+    let sealed = core::seal(&RustCrypto, plaintext, &material, &id, &iv);
+    Ok((sealed, material, id))
 }
 
 /// Returns the id of a container, if it looks like one.
 pub fn id_of(container: &[u8]) -> Option<Id> {
-    if container.len() >= HEADER_LEN + TAG_LEN && container.starts_with(MAGIC) {
-        container[MAGIC.len()..MAGIC.len() + ID_LEN].try_into().ok()
+    if core::looks_like_container(container) {
+        container[4..4 + ID_LEN].try_into().ok()
     } else {
         None
     }
@@ -63,26 +49,15 @@ pub fn id_of(container: &[u8]) -> Option<Id> {
 
 /// Authenticates and decrypts a container with the reassembled key material.
 pub fn open(container: &[u8], material: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
-    if container.len() < HEADER_LEN + TAG_LEN || !container.starts_with(MAGIC) {
-        return format_err("not a keyshare version-2 container");
-    }
-    if material.len() != KEY_MATERIAL_LEN {
-        return Err(Error::Invalid(format!(
+    match core::open(&RustCrypto, container, material) {
+        Ok(p) => Ok(Zeroizing::new(p)),
+        Err(core::Error::NotAContainer) => format_err("not a keyshare version-2 container"),
+        Err(core::Error::WrongKeyLength) => Err(Error::Invalid(format!(
             "the shares hold {} bytes of key material; version-2 files need {KEY_MATERIAL_LEN} (are these shares for a Go-version file?)",
             material.len()
-        )));
+        ))),
+        Err(core::Error::Authentication) => Err(Error::Authentication),
     }
-    let (body, tag) = container.split_at(container.len() - TAG_LEN);
-    let (aes_key, mac_key) = derive_keys(material, ENC_LABEL, MAC_LABEL);
-    if !hmac_sha512_verify(&mac_key[..], &[MAC_DOMAIN, body], tag) {
-        return Err(Error::Authentication);
-    }
-    let iv: [u8; IV_LEN] = body[MAGIC.len() + ID_LEN..HEADER_LEN]
-        .try_into()
-        .expect("length checked");
-    let mut plaintext = Zeroizing::new(body[HEADER_LEN..].to_vec());
-    aes256_ctr(&aes_key, &iv, &mut plaintext);
-    Ok(plaintext)
 }
 
 #[cfg(test)]

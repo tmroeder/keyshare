@@ -64,6 +64,27 @@ pub fn derive_keys(
 }
 
 /// Encrypts or decrypts `data` in place with AES-256-CTR.
+/// The primitives of the core's container, from RustCrypto.
+pub struct RustCrypto;
+
+impl keyshare_core::container::Primitives for RustCrypto {
+    fn aes256_block(&self, key: &[u8], block: &[u8]) -> Vec<u8> {
+        let key: [u8; AES_KEY_LEN] = key.try_into().expect("a 32-byte AES key");
+        let cipher = Aes256::new(&Array::from(key));
+        let mut b: [u8; 16] = block.try_into().expect("a 16-byte block");
+        let mut arr = Array::from(b);
+        cipher.encrypt_block(&mut arr);
+        let out = arr.to_vec();
+        arr.zeroize();
+        b.zeroize();
+        out
+    }
+
+    fn hmac_sha512(&self, key: &[u8], msg: &[u8]) -> Vec<u8> {
+        hmac_sha512(key, &[msg]).to_vec()
+    }
+}
+
 pub fn aes256_ctr(key: &[u8; AES_KEY_LEN], iv: &[u8; IV_LEN], data: &mut [u8]) {
     let cipher = Aes256::new(&Array::from(*key));
     let mut counter = u128::from_be_bytes(*iv);
@@ -112,6 +133,18 @@ mod tests {
     }
 
     /// The counter carries across all 128 bits, as in Go.
+    #[test]
+    fn core_keystream_is_ctr() {
+        for iv in [[0u8; 16], [0xffu8; 16], [0x12u8; 16]] {
+            let key = [9u8; 32];
+            for n in [0usize, 1, 15, 16, 17, 100] {
+                let mut want = vec![0u8; n];
+                aes256_ctr(&key, &iv, &mut want);
+                assert_eq!(keyshare_core::container::keystream(&RustCrypto, &key, &iv, n), want);
+            }
+        }
+    }
+
     #[test]
     fn ctr_counter_wraps_like_go() {
         let key = [7u8; 32];
