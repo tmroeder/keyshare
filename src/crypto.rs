@@ -85,6 +85,12 @@ impl keyshare_core::container::Primitives for RustCrypto {
     }
 }
 
+impl keyshare_core::text::Hash for RustCrypto {
+    fn sha512(&self, msg: &[u8]) -> Vec<u8> {
+        sha512(&[msg]).to_vec()
+    }
+}
+
 pub fn aes256_ctr(key: &[u8; AES_KEY_LEN], iv: &[u8; IV_LEN], data: &mut [u8]) {
     let cipher = Aes256::new(&Array::from(*key));
     let mut counter = u128::from_be_bytes(*iv);

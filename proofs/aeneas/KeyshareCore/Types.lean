@@ -81,4 +81,91 @@ structure sharing.Combined where
   secret : alloc.vec.Vec Std.U8
   bad_shares : alloc.vec.Vec Std.U8
 
+/-- Trait declaration: [keyshare_core::text::Hash]
+    Source: 'core/src/text.rs', lines 27:0-30:1
+    Visibility: public -/
+structure text.Hash (Self : Type _) where
+  sha512 : Self → Slice Std.U8 → Result (alloc.vec.Vec Std.U8)
+
+/-- [keyshare_core::text::Header]
+    Source: 'core/src/text.rs', lines 215:0-232:1
+    Visibility: public -/
+structure text.Header where
+  share : Bool
+  x : Std.U8
+  n : Std.U8
+  t : Std.U8
+  id : alloc.vec.Vec Std.U8
+  bytes : Std.Usize
+  k : Std.Usize
+  p : Std.Usize
+
+/-- [keyshare_core::text::HeaderError]
+    Source: 'core/src/text.rs', lines 441:0-450:1
+    Visibility: public -/
+@[discriminant isize]
+inductive text.HeaderError where
+| NotHeader : text.HeaderError
+| BadField : text.HeaderError
+| OutOfRange : text.HeaderError
+| Checksum : text.HeaderError
+
+/-- [keyshare_core::text::ParsedLine]
+    Source: 'core/src/text.rs', lines 626:0-633:1
+    Visibility: public -/
+structure text.ParsedLine where
+  number : Option Std.Usize
+  line : alloc.vec.Vec Std.U8
+  check : Std.U32
+
+/-- [keyshare_core::text::LineResult]
+    Source: 'core/src/text.rs', lines 709:0-716:1
+    Visibility: public -/
+@[discriminant isize]
+inductive text.LineResult where
+| Accepted : Std.Usize → text.LineResult
+| Malformed : text.LineResult
+| ChecksumMismatch : text.LineResult
+
+/-- [keyshare_core::text::Next]
+    Source: 'core/src/text.rs', lines 719:0-727:1
+    Visibility: public -/
+@[discriminant isize]
+inductive text.Next where
+| Line : Std.Usize → text.Next
+| Done : text.Next
+| Impossible : Std.Usize → Std.Usize → Std.Usize → text.Next
+
+/-- [keyshare_core::text::Collector]
+    Source: 'core/src/text.rs', lines 730:0-739:1
+    Visibility: public -/
+structure text.Collector where
+  header : text.Header
+  lines : alloc.vec.Vec Std.U8
+  present : alloc.vec.Vec Bool
+  unavailable : alloc.vec.Vec Bool
+
+/-- [keyshare_core::text::Error]
+    Source: 'core/src/text.rs', lines 891:0-898:1
+    Visibility: public -/
+@[discriminant isize]
+inductive text.Error where
+| NoHeader : Option text.HeaderError → text.Error
+| HeadersDisagree : text.Error
+| Fec : fec.Error → text.Error
+
+/-- [keyshare_core::text::Decoded]
+    Source: 'core/src/text.rs', lines 917:0-922:1
+    Visibility: public -/
+structure text.Decoded where
+  header : text.Header
+  fec : fec.Decoded
+
+/-- [keyshare_core::text::Found]
+    Source: 'core/src/text.rs', lines 956:0-960:1 -/
+structure text.Found where
+  header : Option text.Header
+  last_err : Option text.HeaderError
+  disagree : Bool
+
 end keyshare_core

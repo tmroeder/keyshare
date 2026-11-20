@@ -144,6 +144,7 @@ mod tests {
             include_str!("armor.rs"),
             include_str!("container.rs"),
             include_str!("../core/src/container.rs"),
+            include_str!("../core/src/text.rs"),
             include_str!("base32.rs"),
         ]
         .concat();

@@ -29,13 +29,12 @@
 //! Error correction is not a security mechanism: the ciphertext's MAC still
 //! decides whether the decrypted file is authentic.
 
-use crate::base32;
-use crate::container::{ID_LEN, Id};
-use crate::crypto::sha512;
+use crate::container::Id;
+use crate::crypto::RustCrypto;
 use crate::error::{Error, Result, format_err};
 use keyshare_core::fec;
-use std::collections::HashMap;
-use zeroize::{Zeroize, Zeroizing};
+use keyshare_core::text as core;
+use zeroize::Zeroizing;
 
 /// How to read the characters.
 pub const CHARACTERS: &str =
@@ -51,9 +50,6 @@ pub const MIN_PARITY_LINES: usize = 2;
 pub const MAX_PARITY_PERCENT: u32 = 400;
 const MAX_BLOCK_LINES: usize = 255;
 const MAX_BYTES: usize = 1 << 30;
-const MAGIC: &str = "KEYSHARE-2";
-
-type Line = [u8; LINE_BYTES];
 
 /// What a file holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,24 +77,56 @@ fn parity_for(k: usize, percent: u32) -> usize {
     (k * percent as usize).div_ceil(100).max(MIN_PARITY_LINES)
 }
 
+fn text(v: Vec<u8>) -> String {
+    String::from_utf8(v).expect("the core writes ASCII")
+}
+
 /// Formats an id as `XXXX-XXXX`.
 pub fn format_id(id: &Id) -> String {
-    let s = base32::encode(id);
-    format!("{}-{}", &s[..4], &s[4..])
+    text(core::format_id(id))
 }
 
 /// Parses an id written as `XXXX-XXXX` (hyphens and case don't matter).
 pub fn parse_id(s: &str) -> Option<Id> {
-    let s: String = s.chars().filter(|&c| c != '-').collect();
-    base32::decode(&s, ID_LEN)?.try_into().ok()
-}
-
-fn check20(parts: &[&[u8]]) -> u32 {
-    let h = sha512(parts);
-    ((h[0] as u32) << 12) | ((h[1] as u32) << 4) | ((h[2] as u32) >> 4)
+    core::parse_id(s.as_bytes())?.try_into().ok()
 }
 
 impl Header {
+    fn to_core(&self) -> core::Header {
+        let (share, x, n, t) = match self.kind {
+            Kind::Ciphertext => (false, 0, 0, 0),
+            Kind::Share { x, n, t } => (true, x, n, t),
+        };
+        core::Header {
+            share,
+            x,
+            n,
+            t,
+            id: self.id.to_vec(),
+            bytes: self.bytes,
+            k: self.block_data,
+            p: self.block_parity,
+        }
+    }
+
+    fn from_core(h: &core::Header) -> Header {
+        Header {
+            kind: if h.share {
+                Kind::Share {
+                    x: h.x,
+                    n: h.n,
+                    t: h.t,
+                }
+            } else {
+                Kind::Ciphertext
+            },
+            id: h.id.as_slice().try_into().expect("a valid header has a 5-byte id"),
+            bytes: h.bytes,
+            block_data: h.k,
+            block_parity: h.p,
+        }
+    }
+
     /// Chooses the block layout for a payload of `bytes` bytes and the given
     /// parity overhead.
     pub fn new(kind: Kind, id: Id, bytes: usize, parity_percent: u32) -> Result<Header> {
@@ -126,23 +154,10 @@ impl Header {
             block_data: k,
             block_parity: parity_for(k, parity_percent),
         };
-        h.validate()?;
+        if !core::header_valid(&h.to_core()) {
+            return format_err("header: values out of range");
+        }
         Ok(h)
-    }
-
-    fn validate(&self) -> Result<()> {
-        if self.bytes == 0 || self.bytes > MAX_BYTES {
-            return format_err("header: BYTES out of range");
-        }
-        if self.block_data == 0 || self.block_data + self.block_parity > MAX_BLOCK_LINES {
-            return format_err("header: LINES out of range");
-        }
-        if let Kind::Share { x, n, t } = self.kind
-            && (x == 0 || x > n || t == 0 || t > n)
-        {
-            return format_err("header: bad X, N or T");
-        }
-        Ok(())
     }
 
     /// Number of data lines.
@@ -174,138 +189,17 @@ impl Header {
         (index / per, index % per)
     }
 
-    fn kind_bytes(&self) -> [u8; 2] {
-        match self.kind {
-            Kind::Ciphertext => [b'C', 0],
-            Kind::Share { x, .. } => [b'S', x],
-        }
-    }
-
-    fn canonical(&self) -> String {
-        let id = format_id(&self.id);
-        let lines = format!("{}+{}", self.block_data, self.block_parity);
-        match self.kind {
-            Kind::Ciphertext => format!(
-                "{MAGIC} CIPHERTEXT ID={id} BYTES={} LINES={lines}",
-                self.bytes
-            ),
-            Kind::Share { x, n, t } => {
-                format!(
-                    "{MAGIC} SHARE ID={id} X={x} N={n} T={t} BYTES={} LINES={lines}",
-                    self.bytes
-                )
-            }
-        }
-    }
-
-    fn check(&self) -> u32 {
-        check20(&[b"keyshare v2 header\0", self.canonical().as_bytes()])
-    }
-
-    /// The header line as printed.
+    /// The header line, with its checksum.
     pub fn render(&self) -> String {
-        format!(
-            "{} CHECK={}",
-            self.canonical(),
-            base32::encode20(self.check())
-        )
+        text(core::render_header(&RustCrypto, &self.to_core()))
     }
 
-    /// Parses and verifies a header line.
+    /// Parses a header line and checks its checksum.
     pub fn parse(line: &str) -> Result<Header> {
-        let upper = line.trim().to_ascii_uppercase();
-        let mut tokens = upper.split_whitespace();
-        if tokens.next() != Some(MAGIC) {
-            return format_err("not a KEYSHARE-2 header");
+        match core::parse_header(&RustCrypto, line.as_bytes()) {
+            Ok(h) => Ok(Header::from_core(&h)),
+            Err(e) => Err(header_error(e)),
         }
-        let kind_word = tokens.next().unwrap_or("");
-        let mut fields: HashMap<&str, &str> = HashMap::new();
-        for t in tokens {
-            let (k, v) = t
-                .split_once('=')
-                .ok_or_else(|| Error::Format(format!("header: bad field {t}")))?;
-            if fields.insert(k, v).is_some() {
-                return format_err(format!("header: {k} given twice"));
-            }
-        }
-        let get = |k: &str| {
-            fields
-                .get(k)
-                .copied()
-                .ok_or_else(|| Error::Format(format!("header: missing {k}")))
-        };
-        let num = |k: &str| -> Result<usize> {
-            get(k)?
-                .parse::<usize>()
-                .map_err(|_| Error::Format(format!("header: bad {k}")))
-        };
-        let byte = |k: &str| -> Result<u8> {
-            u8::try_from(num(k)?).map_err(|_| Error::Format(format!("header: bad {k}")))
-        };
-        let kind = match kind_word {
-            "CIPHERTEXT" => Kind::Ciphertext,
-            "SHARE" => Kind::Share {
-                x: byte("X")?,
-                n: byte("N")?,
-                t: byte("T")?,
-            },
-            _ => return format_err("header: unknown kind"),
-        };
-        let id = parse_id(get("ID")?).ok_or_else(|| Error::Format("header: bad ID".into()))?;
-        let (k, p) = get("LINES")?
-            .split_once('+')
-            .ok_or_else(|| Error::Format("header: bad LINES".into()))?;
-        let parse = |s: &str| {
-            s.parse::<usize>()
-                .map_err(|_| Error::Format("header: bad LINES".into()))
-        };
-        let h = Header {
-            kind,
-            id,
-            bytes: num("BYTES")?,
-            block_data: parse(k)?,
-            block_parity: parse(p)?,
-        };
-        let want = if matches!(kind, Kind::Share { .. }) {
-            7
-        } else {
-            4
-        };
-        if fields.len() != want {
-            return format_err("header: unexpected fields");
-        }
-        h.validate()?;
-        let check = base32::decode20(get("CHECK")?)
-            .ok_or_else(|| Error::Format("header: bad CHECK".into()))?;
-        if check != h.check() {
-            return format_err("header checksum mismatch (a typo, or a damaged line)");
-        }
-        Ok(h)
-    }
-
-    fn line_check(&self, index: usize, line: &Line) -> u32 {
-        check20(&[
-            b"keyshare v2 line\0",
-            &self.id,
-            &self.kind_bytes(),
-            &(index as u32).to_be_bytes(),
-            line,
-        ])
-    }
-
-    fn render_line(&self, index: usize, line: &Line) -> String {
-        let width = self.total_lines().to_string().len();
-        let chars = base32::encode(line);
-        let groups: Vec<&str> = (0..chars.len())
-            .step_by(4)
-            .map(|i| &chars[i..i + 4])
-            .collect();
-        format!(
-            "{:>width$}  {}  {}",
-            index + 1,
-            groups.join(" "),
-            base32::encode20(self.line_check(index, line))
-        )
     }
 
     /// A one-line description of what the file is.
@@ -320,9 +214,7 @@ impl Header {
             }
         }
     }
-}
 
-impl Header {
     /// What is needed to decrypt, as a sentence.
     pub fn requirement(&self) -> String {
         let id = format_id(&self.id);
@@ -359,24 +251,19 @@ impl Header {
     }
 }
 
-/// Splits a typed or scanned line into (optional line number, the 36 base32
-/// characters of data and checksum). Spaces, hyphens and a ':' or '.' after the
-/// number are ignored.
-fn split_line(text: &str) -> Option<(Option<usize>, String)> {
-    let mut tokens: Vec<&str> = text.split_whitespace().collect();
-    let mut number = None;
-    if let Some(first) = tokens.first() {
-        let t = first.trim_end_matches([':', '.']);
-        if !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()) && tokens.len() > 1 {
-            number = t.parse().ok();
-            tokens.remove(0);
+fn header_error(e: core::HeaderError) -> Error {
+    Error::Format(
+        match e {
+            core::HeaderError::NotHeader => "not a KEYSHARE-2 header",
+            core::HeaderError::BadField => "header: a field is missing, extra or malformed",
+            core::HeaderError::OutOfRange => "header: values out of range",
+            core::HeaderError::Checksum => "header checksum mismatch (a typo, or a damaged line)",
         }
-    }
-    let chars: String = tokens.concat().chars().filter(|&c| c != '-').collect();
-    (chars.chars().count() == 32 + 4).then_some((number, chars))
+        .into(),
+    )
 }
 
-/// What happened to an offered line.
+/// The result of offering a line to a [`Collector`].
 #[derive(Debug, PartialEq, Eq)]
 pub enum LineResult {
     /// Accepted as line `index` (0-based).
@@ -424,129 +311,82 @@ impl Report {
 /// typed) and recovers the payload.
 pub struct Collector {
     pub header: Header,
-    lines: Vec<Option<Line>>,
-    unavailable: Vec<bool>,
+    inner: core::Collector,
+}
+
+fn fec_error(h: &Header, e: fec::Error) -> Error {
+    match e {
+        fec::Error::TooFewLines { block, have, need } => {
+            let (start, k) = h.block(block);
+            let len = k + h.block_parity;
+            Error::Unrecoverable(format!(
+                "block {} (lines {}-{}) has only {have} readable lines and needs {need}",
+                block + 1,
+                start + 1,
+                start + len,
+            ))
+        }
+        fec::Error::TooManyErrors { block } => Error::Unrecoverable(format!(
+            "block {} has too many damaged lines to correct",
+            block + 1
+        )),
+        fec::Error::BadLayout => Error::Format("bad line layout".into()),
+    }
+}
+
+fn report(present: &[bool], d: &fec::Decoded) -> Report {
+    Report {
+        missing: (0..present.len()).filter(|&i| !present[i]).map(|i| i + 1).collect(),
+        corrected: d.corrected.iter().map(|i| i + 1).collect(),
+    }
 }
 
 impl Collector {
     pub fn new(header: Header) -> Collector {
-        let n = header.total_lines();
-        Collector {
-            header,
-            lines: vec![None; n],
-            unavailable: vec![false; n],
-        }
+        let inner = core::collector(header.to_core());
+        Collector { header, inner }
     }
 
-    fn parse_payload(&self, chars: &str) -> Option<(Line, u32)> {
-        let line: Line = base32::decode(&chars[..32], LINE_BYTES)?.try_into().ok()?;
-        Some((line, base32::decode20(&chars[32..])?))
-    }
-
-    /// Offers `text` as line `index` (0-based). If the text carries a
-    /// different line number whose checksum matches, it's stored there.
+    /// Offers the text of line `index` (0-based). A line number typed in
+    /// front of the line takes precedence if its checksum matches.
     pub fn offer(&mut self, index: usize, text: &str) -> LineResult {
-        let Some((number, chars)) = split_line(text) else {
-            return LineResult::Malformed;
-        };
-        let Some((line, check)) = self.parse_payload(&chars) else {
-            return LineResult::Malformed;
-        };
-        let mut candidates = vec![index];
-        if let Some(n) = number.filter(|&n| n >= 1 && n <= self.lines.len() && n - 1 != index) {
-            candidates.insert(0, n - 1);
+        match core::offer(&RustCrypto, &mut self.inner, index, text.as_bytes()) {
+            core::LineResult::Accepted(i) => LineResult::Accepted(i),
+            core::LineResult::Malformed => LineResult::Malformed,
+            core::LineResult::ChecksumMismatch => LineResult::ChecksumMismatch,
         }
-        for i in candidates {
-            if i < self.lines.len() && self.header.line_check(i, &line) == check {
-                self.lines[i] = Some(line);
-                return LineResult::Accepted(i);
-            }
-        }
-        LineResult::ChecksumMismatch
     }
 
-    /// Records that line `index` can't be read.
+    /// Marks a line as unreadable.
     pub fn skip(&mut self, index: usize) {
-        if index < self.unavailable.len() {
-            self.unavailable[index] = true;
-        }
+        core::skip(&mut self.inner, index)
     }
 
-    fn good_in_block(&self, b: usize) -> (usize, usize, usize, bool) {
-        let (start, k) = self.header.block(b);
-        let len = k + self.header.block_parity;
-        let good = (start..start + len)
-            .filter(|&i| self.lines[i].is_some())
-            .count();
-        let all_data = (start..start + k).all(|i| self.lines[i].is_some());
-        (start, k, good, all_data)
-    }
-
-    /// The next line worth asking for, or whether we're done.
+    /// The next line worth asking for.
     pub fn next(&self) -> Next {
-        for b in 0..self.header.blocks() {
-            let (start, k, good, all_data) = self.good_in_block(b);
-            if all_data || good >= k {
-                continue;
-            }
-            let len = k + self.header.block_parity;
-            match (start..start + len).find(|&i| self.lines[i].is_none() && !self.unavailable[i]) {
-                Some(i) => return Next::Line(i),
-                None => {
-                    return Next::Impossible {
-                        block: b,
-                        have: good,
-                        need: k,
-                    };
-                }
-            }
+        match core::next(&self.inner) {
+            core::Next::Line(i) => Next::Line(i),
+            core::Next::Done => Next::Done,
+            core::Next::Impossible { block, have, need } => Next::Impossible { block, have, need },
         }
-        Next::Done
     }
 
-    /// Recovers the payload from the lines collected so far.
+    /// Recovers the payload.
     pub fn finish(&self) -> Result<(Zeroizing<Vec<u8>>, Report)> {
-        let h = &self.header;
-        let mut lines = Zeroizing::new(Vec::with_capacity(self.lines.len() * LINE_BYTES));
-        let mut present = Vec::with_capacity(self.lines.len());
-        for line in &self.lines {
-            lines.extend_from_slice(line.as_ref().unwrap_or(&[0u8; LINE_BYTES]));
-            present.push(line.is_some());
-        }
-        let missing: Vec<usize> = (0..present.len())
-            .filter(|&i| !present[i])
-            .map(|i| i + 1)
-            .collect();
-        match fec::decode(&lines, &present, h.bytes, h.block_data, h.block_parity) {
+        match core::finish(&self.inner) {
             Ok(d) => Ok((
-                Zeroizing::new(d.payload),
-                Report {
-                    missing,
-                    corrected: d.corrected.iter().map(|i| i + 1).collect(),
-                },
+                Zeroizing::new(d.payload.clone()),
+                report(&self.inner.present, &d),
             )),
-            Err(fec::Error::TooFewLines { block, have, need }) => {
-                let (start, k) = h.block(block);
-                let len = k + h.block_parity;
-                Err(Error::Unrecoverable(format!(
-                    "block {} (lines {}-{}) has only {have} readable lines and needs {need}",
-                    block + 1,
-                    start + 1,
-                    start + len,
-                )))
-            }
-            Err(fec::Error::TooManyErrors { block }) => Err(Error::Unrecoverable(format!(
-                "block {} has too many damaged lines to correct",
-                block + 1
-            ))),
-            Err(fec::Error::BadLayout) => format_err("bad line layout"),
+            Err(e) => Err(fec_error(&self.header, e)),
         }
     }
 }
 
 /// Encodes `payload` as printable text under `header`.
 pub fn encode(header: &Header, payload: &[u8]) -> String {
-    assert_eq!(payload.len(), header.bytes);
+    let (bytes, lens) = core::encode(&RustCrypto, &header.to_core(), payload)
+        .expect("a valid header for this payload");
     let mut s = String::new();
     for line in header.instructions() {
         s.push_str("# ");
@@ -554,32 +394,19 @@ pub fn encode(header: &Header, payload: &[u8]) -> String {
         s.push('\n');
     }
     s.push('\n');
-    s.push_str(&header.render());
-    s.push('\n');
-    let lines = Zeroizing::new(
-        fec::encode(payload, header.block_data, header.block_parity)
-            .expect("a validated header has a valid layout"),
-    );
-    let per = header.block_data + header.block_parity;
-    for index in 0..header.total_lines() {
-        let mut row = [0u8; LINE_BYTES];
-        row.copy_from_slice(&lines[index * LINE_BYTES..(index + 1) * LINE_BYTES]);
-        if index > 0 && index % per == 0 {
-            s.push('\n');
-        }
-        s.push_str(&header.render_line(index, &row));
+    let mut start = 0;
+    for len in lens {
+        s.push_str(std::str::from_utf8(&bytes[start..start + len]).expect("ASCII"));
         s.push('\n');
-        row.zeroize();
+        start += len;
     }
-    s.push_str(&header.render());
-    s.push('\n');
     s
 }
 
 /// True if `text` looks like a KEYSHARE-2 file.
 pub fn is_armored(text: &str) -> bool {
     text.lines()
-        .any(|l| l.trim_start().to_ascii_uppercase().starts_with(MAGIC))
+        .any(|l| core::is_header_line(l.trim_start().as_bytes()))
 }
 
 /// A decoded file.
@@ -589,45 +416,58 @@ pub struct Decoded {
     pub report: Report,
 }
 
-/// Parses a KEYSHARE-2 file, repairing what it can.
+/// Decodes a file: finds the header, reads the numbered lines (repairing
+/// what it can), and returns the payload.
 pub fn decode(text: &str) -> Result<Decoded> {
-    let mut header = None;
-    let mut header_err = None;
-    let mut body = Vec::new();
+    let mut bytes = Zeroizing::new(Vec::new());
+    let mut lens = Vec::new();
     for raw in text.lines() {
         let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.to_ascii_uppercase().starts_with(MAGIC) {
-            match Header::parse(line) {
-                Ok(h) if header.is_none() => header = Some(h),
-                Ok(h) => {
-                    if Some(&h) != header.as_ref() {
-                        return format_err("the two header lines disagree");
-                    }
-                }
-                Err(e) => header_err = Some(e),
-            }
-            continue;
-        }
-        body.push(line);
+        bytes.extend_from_slice(line.as_bytes());
+        lens.push(line.len());
     }
-    let Some(header) = header else {
-        return Err(header_err.unwrap_or_else(|| Error::Format("no KEYSHARE-2 header line".into())));
-    };
+    match core::decode(&RustCrypto, &bytes, &lens) {
+        Ok(d) => {
+            let header = Header::from_core(&d.header);
+            let present = present_lines(&header, &bytes, &lens);
+            let report = report(&present, &d.fec);
+            Ok(Decoded {
+                header,
+                payload: Zeroizing::new(d.fec.payload.clone()),
+                report,
+            })
+        }
+        Err(core::Error::NoHeader(e)) => Err(match e {
+            Some(e) => header_error(e),
+            None => Error::Format("no KEYSHARE-2 header line".into()),
+        }),
+        Err(core::Error::HeadersDisagree) => format_err("the two header lines disagree"),
+        Err(core::Error::Fec(e)) => {
+            let h = text_header(text).expect("decode found a header");
+            Err(fec_error(&h, e))
+        }
+    }
+}
+
+fn text_header(text: &str) -> Option<Header> {
+    text.lines().find_map(|l| Header::parse(l.trim()).ok())
+}
+
+/// Which lines a decode accepted (for the report).
+fn present_lines(header: &Header, bytes: &[u8], lens: &[usize]) -> Vec<bool> {
     let mut c = Collector::new(header.clone());
-    // Lines carry their numbers; fall back to their position for lines
-    // whose number is damaged.
-    for (pos, line) in body.iter().enumerate() {
-        if let LineResult::Accepted(_) = c.offer(pos, line) {}
+    let mut pos = 0;
+    let mut start = 0;
+    for &len in lens {
+        let line = &bytes[start..start + len];
+        start += len;
+        if line.is_empty() || line[0] == b'#' || core::is_header_line(line) {
+            continue;
+        }
+        let _ = c.offer(pos, std::str::from_utf8(line).unwrap_or(""));
+        pos += 1;
     }
-    let (payload, report) = c.finish()?;
-    Ok(Decoded {
-        header,
-        payload,
-        report,
-    })
+    c.inner.present
 }
 
 #[cfg(test)]
@@ -844,13 +684,9 @@ mod tests {
         }
         // Forge line 4 with a wrong value but a "valid" checksum, as a chance
         // collision would.
-        let mut bad = c.lines[3].unwrap();
-        bad[0] ^= 0x55;
-        bad[7] ^= 0x01;
-        c.lines[3] = Some(bad);
-        let mut bad2 = c.lines[12].unwrap();
-        bad2[19] ^= 0x80;
-        c.lines[12] = Some(bad2);
+        c.inner.lines[3 * LINE_BYTES] ^= 0x55;
+        c.inner.lines[3 * LINE_BYTES + 7] ^= 0x01;
+        c.inner.lines[12 * LINE_BYTES + 19] ^= 0x80;
         let (out, report) = c.finish().unwrap();
         assert_eq!(&*out, &p);
         assert_eq!(report.corrected, vec![4, 13]);

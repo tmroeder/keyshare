@@ -3002,4 +3002,2919 @@ def sharing.combine
       | core.result.Result.Err e => ok (core.result.Result.Err e)
     | core.result.Result.Err e => ok (core.result.Result.Err e)
 
+/-- [keyshare_core::text::LINE_BYTES]
+    Source: 'core/src/text.rs', lines 33:0-33:33
+    Visibility: public -/
+@[global_simps, irreducible] def text.LINE_BYTES : Std.Usize := 20#usize
+
+/-- [keyshare_core::text::MAX_BYTES]
+    Source: 'core/src/text.rs', lines 35:0-35:37
+    Visibility: public -/
+@[global_simps, irreducible]
+def text.MAX_BYTES : Result Std.Usize := 1#usize <<< 30#i32
+
+/-- [keyshare_core::text::from_bytes]: loop 0:
+    Source: 'core/src/text.rs', lines 45:4-48:5 -/
+@[rust_loop]
+def text.from_bytes_loop
+  (bytes : Slice Std.U8) (v : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := Slice.len bytes
+  if i < i1
+  then
+    let i2 ← Slice.index_usize bytes i
+    let v1 ← alloc.vec.Vec.push v i2
+    let i3 ← i + 1#usize
+    text.from_bytes_loop bytes v1 i3
+  else ok v
+partial_fixpoint
+
+/-- [keyshare_core::text::from_bytes]:
+    Source: 'core/src/text.rs', lines 42:0-50:1 -/
+@[reducible]
+def text.from_bytes
+  (bytes : Slice Std.U8) : Result (alloc.vec.Vec Std.U8) := do
+  text.from_bytes_loop bytes (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::text::alphabet]:
+    Source: 'core/src/text.rs', lines 38:0-40:1
+    Visibility: public -/
+def text.alphabet : Result (alloc.vec.Vec Std.U8) := do
+  let s ←
+    lift (Array.to_slice
+      (Array.make 32#usize [
+        48#u8, 49#u8, 50#u8, 51#u8, 52#u8, 53#u8, 54#u8, 55#u8, 56#u8, 57#u8,
+        65#u8, 66#u8, 67#u8, 68#u8, 69#u8, 70#u8, 71#u8, 72#u8, 74#u8, 75#u8,
+        77#u8, 78#u8, 80#u8, 81#u8, 82#u8, 83#u8, 84#u8, 86#u8, 87#u8, 88#u8,
+        89#u8, 90#u8
+        ]))
+  text.from_bytes s
+
+/-- [keyshare_core::text::append]: loop 0:
+    Source: 'core/src/text.rs', lines 54:4-57:5 -/
+@[rust_loop]
+def text.append_loop
+  (out : alloc.vec.Vec Std.U8) (v : Slice Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let i2 ← Slice.index_usize v i
+    let out1 ← alloc.vec.Vec.push out i2
+    let i3 ← i + 1#usize
+    text.append_loop out1 v i3
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::text::append]:
+    Source: 'core/src/text.rs', lines 52:0-58:1 -/
+@[reducible]
+def text.append
+  (out : alloc.vec.Vec Std.U8) (v : Slice Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  text.append_loop out v 0#usize
+
+/-- [keyshare_core::text::b32_char]:
+    Source: 'core/src/text.rs', lines 61:0-63:1
+    Visibility: public -/
+def text.b32_char (v : Std.U8) : Result Std.U8 := do
+  let v1 ← text.alphabet
+  let i ← lift (v &&& 31#u8)
+  let i1 ← lift (UScalar.cast .Usize i)
+  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v1 i1
+
+/-- [keyshare_core::text::b32_value]: loop 0:
+    Source: 'core/src/text.rs', lines 78:4-85:1
+    Visibility: public -/
+@[rust_loop]
+def text.b32_value_loop
+  (u : Std.U8) (a : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (Option Std.U8)
+  := do
+  if i < 32#usize
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) a i
+    if i1 = u
+    then let i2 ← lift (UScalar.cast .U8 i)
+         ok (some i2)
+    else let i2 ← i + 1#usize
+         text.b32_value_loop u a i2
+  else ok none
+partial_fixpoint
+
+/-- [keyshare_core::text::b32_value]:
+    Source: 'core/src/text.rs', lines 67:0-85:1
+    Visibility: public -/
+def text.b32_value (c : Std.U8) : Result (Option Std.U8) := do
+  let u ←
+    if c >= 97#u8
+    then if c <= 122#u8
+         then c - 32#u8
+         else ok c
+    else ok c
+  let u1 ←
+    if u = 79#u8
+    then ok 48#u8
+    else if u = 73#u8
+         then ok 49#u8
+         else if u = 76#u8
+              then ok 49#u8
+              else ok u
+  let a ← text.alphabet
+  text.b32_value_loop u1 a 0#usize
+
+/-- [keyshare_core::text::b32_encode]: loop 1:
+    Source: 'core/src/text.rs', lines 95:8-98:9
+    Visibility: public -/
+@[rust_loop]
+def text.b32_encode_loop0_loop0
+  (bytes : Slice Std.U8) (g : Std.Usize) (v : Std.U64) (i : Std.Usize) :
+  Result Std.U64
+  := do
+  if i < 5#usize
+  then
+    let i1 ← v <<< 8#i32
+    let i2 ← g + i
+    let i3 ← Slice.index_usize bytes i2
+    let i4 ← lift (UScalar.cast .U64 i3)
+    let v1 ← lift (i1 ||| i4)
+    let i5 ← i + 1#usize
+    text.b32_encode_loop0_loop0 bytes g v1 i5
+  else ok v
+partial_fixpoint
+
+/-- [keyshare_core::text::b32_encode]: loop 2:
+    Source: 'core/src/text.rs', lines 100:8-103:9
+    Visibility: public -/
+@[rust_loop]
+def text.b32_encode_loop0_loop1
+  (out : alloc.vec.Vec Std.U8) (v : Std.U64) (j : Std.I32) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if j < 8#i32
+  then
+    let i ← 5#i32 * j
+    let i1 ← 35#i32 - i
+    let i2 ← v >>> i1
+    let i3 ← lift (i2 &&& 31#u64)
+    let i4 ← lift (UScalar.cast .U8 i3)
+    let i5 ← text.b32_char i4
+    let out1 ← alloc.vec.Vec.push out i5
+    let j1 ← j + 1#i32
+    text.b32_encode_loop0_loop1 out1 v j1
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::text::b32_encode]: loop 0:
+    Source: 'core/src/text.rs', lines 92:4-105:5
+    Visibility: public -/
+@[rust_loop]
+def text.b32_encode_loop0
+  (bytes : Slice Std.U8) (out : alloc.vec.Vec Std.U8) (g : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i ← g + 5#usize
+  let i1 := Slice.len bytes
+  if i <= i1
+  then
+    let v ← text.b32_encode_loop0_loop0 bytes g 0#u64 0#usize
+    let out1 ← text.b32_encode_loop0_loop1 out v 0#i32
+    let g1 ← g + 5#usize
+    text.b32_encode_loop0 bytes out1 g1
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::text::b32_encode]:
+    Source: 'core/src/text.rs', lines 89:0-107:1
+    Visibility: public -/
+@[reducible]
+def text.b32_encode
+  (bytes : Slice Std.U8) : Result (alloc.vec.Vec Std.U8) := do
+  text.b32_encode_loop0 bytes (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::text::decode_group]: loop 0:
+    Source: 'core/src/text.rs', lines 113:4-121:1 -/
+@[rust_loop]
+def text.decode_group_loop
+  (chars : Slice Std.U8) (g : Std.Usize) (v : Std.U64) (j : Std.Usize) :
+  Result (Option Std.U64)
+  := do
+  if j < 8#usize
+  then
+    let i ← g + j
+    let i1 ← Slice.index_usize chars i
+    let o ← text.b32_value i1
+    match o with
+    | none => ok none
+    | some d =>
+      let i2 ← v <<< 5#i32
+      let i3 ← lift (UScalar.cast .U64 d)
+      let v1 ← lift (i2 ||| i3)
+      let j1 ← j + 1#usize
+      text.decode_group_loop chars g v1 j1
+  else ok (some v)
+partial_fixpoint
+
+/-- [keyshare_core::text::decode_group]:
+    Source: 'core/src/text.rs', lines 110:0-121:1 -/
+@[reducible]
+def text.decode_group
+  (chars : Slice Std.U8) (g : Std.Usize) : Result (Option Std.U64) := do
+  text.decode_group_loop chars g 0#u64 0#usize
+
+/-- [keyshare_core::text::push_group]: loop 0:
+    Source: 'core/src/text.rs', lines 126:4-129:5 -/
+@[rust_loop]
+def text.push_group_loop
+  (out : alloc.vec.Vec Std.U8) (v : Std.U64) (i : Std.I32) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if i < 5#i32
+  then
+    let i1 ← 8#i32 * i
+    let i2 ← 32#i32 - i1
+    let i3 ← v >>> i2
+    let i4 ← lift (i3 &&& 255#u64)
+    let i5 ← lift (UScalar.cast .U8 i4)
+    let out1 ← alloc.vec.Vec.push out i5
+    let i6 ← i + 1#i32
+    text.push_group_loop out1 v i6
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::text::push_group]:
+    Source: 'core/src/text.rs', lines 124:0-130:1 -/
+@[reducible]
+def text.push_group
+  (out : alloc.vec.Vec Std.U8) (v : Std.U64) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  text.push_group_loop out v 0#i32
+
+/-- [keyshare_core::text::b32_decode]: loop 0:
+    Source: 'core/src/text.rs', lines 140:4-148:1
+    Visibility: public -/
+@[rust_loop]
+def text.b32_decode_loop
+  (chars : Slice Std.U8) (out : alloc.vec.Vec Std.U8) (g : Std.Usize) :
+  Result (Option (alloc.vec.Vec Std.U8))
+  := do
+  let i := Slice.len chars
+  if g < i
+  then
+    let o ← text.decode_group chars g
+    match o with
+    | none => ok none
+    | some v =>
+      let out1 ← text.push_group out v
+      let g1 ← g + 8#usize
+      text.b32_decode_loop chars out1 g1
+  else ok (some out)
+partial_fixpoint
+
+/-- [keyshare_core::text::b32_decode]:
+    Source: 'core/src/text.rs', lines 134:0-148:1
+    Visibility: public -/
+def text.b32_decode
+  (chars : Slice Std.U8) : Result (Option (alloc.vec.Vec Std.U8)) := do
+  let i := Slice.len chars
+  let i1 ← i % 8#usize
+  if i1 != 0#usize
+  then ok none
+  else text.b32_decode_loop chars (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::text::encode20]: loop 0:
+    Source: 'core/src/text.rs', lines 154:4-157:5
+    Visibility: public -/
+@[rust_loop]
+def text.encode20_loop
+  (v : Std.U32) (out : alloc.vec.Vec Std.U8) (j : Std.I32) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if j < 4#i32
+  then
+    let i ← 5#i32 * j
+    let i1 ← 15#i32 - i
+    let i2 ← v >>> i1
+    let i3 ← lift (i2 &&& 31#u32)
+    let i4 ← lift (UScalar.cast .U8 i3)
+    let i5 ← text.b32_char i4
+    let out1 ← alloc.vec.Vec.push out i5
+    let j1 ← j + 1#i32
+    text.encode20_loop v out1 j1
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::text::encode20]:
+    Source: 'core/src/text.rs', lines 151:0-159:1
+    Visibility: public -/
+@[reducible]
+def text.encode20 (v : Std.U32) : Result (alloc.vec.Vec Std.U8) := do
+  text.encode20_loop v (alloc.vec.Vec.new Std.U8) 0#i32
+
+/-- [keyshare_core::text::decode20]: loop 0:
+    Source: 'core/src/text.rs', lines 168:4-176:1
+    Visibility: public -/
+@[rust_loop]
+def text.decode20_loop
+  (chars : Slice Std.U8) (v : Std.U32) (j : Std.Usize) :
+  Result (Option Std.U32)
+  := do
+  if j < 4#usize
+  then
+    let i ← Slice.index_usize chars j
+    let o ← text.b32_value i
+    match o with
+    | none => ok none
+    | some d =>
+      let i1 ← v <<< 5#i32
+      let i2 ← lift (UScalar.cast .U32 d)
+      let v1 ← lift (i1 ||| i2)
+      let j1 ← j + 1#usize
+      text.decode20_loop chars v1 j1
+  else ok (some v)
+partial_fixpoint
+
+/-- [keyshare_core::text::decode20]:
+    Source: 'core/src/text.rs', lines 162:0-176:1
+    Visibility: public -/
+def text.decode20 (chars : Slice Std.U8) : Result (Option Std.U32) := do
+  let i := Slice.len chars
+  if i != 4#usize
+  then ok none
+  else text.decode20_loop chars 0#u32 0#usize
+
+/-- [keyshare_core::text::decimal]: loop 0:
+    Source: 'core/src/text.rs', lines 184:4-187:5
+    Visibility: public -/
+@[rust_loop]
+def text.decimal_loop0
+  (rev : alloc.vec.Vec Std.U8) (m : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if m > 0#usize
+  then
+    let i ← m % 10#usize
+    let i1 ← lift (UScalar.cast .U8 i)
+    let i2 ← 48#u8 + i1
+    let rev1 ← alloc.vec.Vec.push rev i2
+    let m1 ← m / 10#usize
+    text.decimal_loop0 rev1 m1
+  else ok rev
+partial_fixpoint
+
+/-- [keyshare_core::text::decimal]: loop 1:
+    Source: 'core/src/text.rs', lines 190:4-193:5
+    Visibility: public -/
+@[rust_loop]
+def text.decimal_loop1
+  (rev : alloc.vec.Vec Std.U8) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if i > 0#usize
+  then
+    let i1 ← i - 1#usize
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) rev i1
+    let out1 ← alloc.vec.Vec.push out i2
+    text.decimal_loop1 rev out1 i1
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::text::decimal]:
+    Source: 'core/src/text.rs', lines 179:0-195:1
+    Visibility: public -/
+def text.decimal (n : Std.Usize) : Result (alloc.vec.Vec Std.U8) := do
+  let i ← n % 10#usize
+  let i1 ← lift (UScalar.cast .U8 i)
+  let i2 ← 48#u8 + i1
+  let rev ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U8) i2
+  let m ← n / 10#usize
+  let rev1 ← text.decimal_loop0 rev m
+  let i3 := alloc.vec.Vec.len rev1
+  text.decimal_loop1 rev1 (alloc.vec.Vec.new Std.U8) i3
+
+/-- [keyshare_core::text::parse_decimal]: loop 0:
+    Source: 'core/src/text.rs', lines 204:4-212:1
+    Visibility: public -/
+@[rust_loop]
+def text.parse_decimal_loop
+  (s : Slice Std.U8) (v : Std.Usize) (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  let i1 := Slice.len s
+  if i < i1
+  then
+    let i2 ← Slice.index_usize s i
+    if i2 < 48#u8
+    then ok none
+    else
+      if i2 > 57#u8
+      then ok none
+      else
+        let i3 ← v * 10#usize
+        let i4 ← i2 - 48#u8
+        let i5 ← lift (UScalar.cast .Usize i4)
+        let v1 ← i3 + i5
+        let i6 ← i + 1#usize
+        text.parse_decimal_loop s v1 i6
+  else ok (some v)
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_decimal]:
+    Source: 'core/src/text.rs', lines 198:0-212:1
+    Visibility: public -/
+def text.parse_decimal (s : Slice Std.U8) : Result (Option Std.Usize) := do
+  let b ← core.slice.Slice.is_empty s
+  if b
+  then ok none
+  else
+    let i := Slice.len s
+    if i > 12#usize
+    then ok none
+    else text.parse_decimal_loop s 0#usize 0#usize
+
+/-- [keyshare_core::text::same]: loop 0:
+    Source: 'core/src/text.rs', lines 381:4-388:1 -/
+@[rust_loop]
+def text.same_loop
+  (a : Slice Std.U8) (b : Slice Std.U8) (i : Std.Usize) : Result Bool := do
+  let i1 := Slice.len a
+  if i < i1
+  then
+    let i2 ← Slice.index_usize a i
+    let i3 ← Slice.index_usize b i
+    if i2 != i3
+    then ok false
+    else let i4 ← i + 1#usize
+         text.same_loop a b i4
+  else ok true
+partial_fixpoint
+
+/-- [keyshare_core::text::same]:
+    Source: 'core/src/text.rs', lines 376:0-388:1 -/
+def text.same (a : Slice Std.U8) (b : Slice Std.U8) : Result Bool := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  if i != i1
+  then ok false
+  else text.same_loop a b 0#usize
+
+/-- [keyshare_core::text::header_eq]:
+    Source: 'core/src/text.rs', lines 235:0-244:1
+    Visibility: public -/
+def text.header_eq (a : text.Header) (b : text.Header) : Result Bool := do
+  if a.share = b.share
+  then
+    if a.x = b.x
+    then
+      if a.n = b.n
+      then
+        if a.t = b.t
+        then
+          let s := alloc.vec.Vec.deref a.id
+          let s1 := alloc.vec.Vec.deref b.id
+          let b1 ← text.same s s1
+          if b1
+          then
+            if a.bytes = b.bytes
+            then if a.k = b.k
+                 then ok (a.p = b.p)
+                 else ok false
+            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- [keyshare_core::text::header_valid]:
+    Source: 'core/src/text.rs', lines 248:0-257:1
+    Visibility: public -/
+def text.header_valid (h : text.Header) : Result Bool := do
+  let i := alloc.vec.Vec.len h.id
+  if i != 5#usize
+  then ok false
+  else
+    if h.bytes = 0#usize
+    then ok false
+    else
+      let i1 ← text.MAX_BYTES
+      if h.bytes > i1
+      then ok false
+      else
+        let b ← fec.layout_ok h.bytes h.k h.p
+        if b
+        then
+          if h.share
+          then
+            if h.x >= 1#u8
+            then
+              if h.x <= h.n
+              then if h.t >= 1#u8
+                   then ok (h.t <= h.n)
+                   else ok false
+              else ok false
+            else ok false
+          else
+            if h.x = 0#u8
+            then if h.n = 0#u8
+                 then ok (h.t = 0#u8)
+                 else ok false
+            else ok false
+        else ok false
+
+/-- [keyshare_core::text::format_id]: loop 0:
+    Source: 'core/src/text.rs', lines 264:4-270:5
+    Visibility: public -/
+@[rust_loop]
+def text.format_id_loop
+  (s : alloc.vec.Vec Std.U8) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := alloc.vec.Vec.len s
+  if i < i1
+  then
+    let out1 ← if i = 4#usize
+                 then alloc.vec.Vec.push out 45#u8
+                 else ok out
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) s i
+    let out2 ← alloc.vec.Vec.push out1 i2
+    let i3 ← i + 1#usize
+    text.format_id_loop s out2 i3
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::text::format_id]:
+    Source: 'core/src/text.rs', lines 260:0-272:1
+    Visibility: public -/
+def text.format_id (id : Slice Std.U8) : Result (alloc.vec.Vec Std.U8) := do
+  let s ← text.b32_encode id
+  text.format_id_loop s (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::text::canonical]:
+    Source: 'core/src/text.rs', lines 275:0-298:1
+    Visibility: public -/
+def text.canonical (h : text.Header) : Result (alloc.vec.Vec Std.U8) := do
+  let s ←
+    lift (Array.to_slice
+      (Array.make 11#usize [
+        75#u8, 69#u8, 89#u8, 83#u8, 72#u8, 65#u8, 82#u8, 69#u8, 45#u8, 50#u8,
+        32#u8
+        ]))
+  let out ← text.from_bytes s
+  let out1 ←
+    if h.share
+    then
+      do
+      let s1 ←
+        lift (Array.to_slice
+          (Array.make 9#usize [
+            83#u8, 72#u8, 65#u8, 82#u8, 69#u8, 32#u8, 73#u8, 68#u8, 61#u8
+            ]))
+      text.append out s1
+    else
+      do
+      let s1 ←
+        lift (Array.to_slice
+          (Array.make 14#usize [
+            67#u8, 73#u8, 80#u8, 72#u8, 69#u8, 82#u8, 84#u8, 69#u8, 88#u8,
+            84#u8, 32#u8, 73#u8, 68#u8, 61#u8
+            ]))
+      text.append out s1
+  let s1 := alloc.vec.Vec.deref h.id
+  let v ← text.format_id s1
+  let s2 := alloc.vec.Vec.deref v
+  let out2 ← text.append out1 s2
+  let out3 ←
+    if h.share
+    then
+      do
+      let s3 ←
+        lift (Array.to_slice (Array.make 3#usize [ 32#u8, 88#u8, 61#u8 ]))
+      let out4 ← text.append out2 s3
+      let i ← lift (UScalar.cast .Usize h.x)
+      let v1 ← text.decimal i
+      let s4 := alloc.vec.Vec.deref v1
+      let out5 ← text.append out4 s4
+      let s5 ←
+        lift (Array.to_slice (Array.make 3#usize [ 32#u8, 78#u8, 61#u8 ]))
+      let out6 ← text.append out5 s5
+      let i1 ← lift (UScalar.cast .Usize h.n)
+      let v2 ← text.decimal i1
+      let s6 := alloc.vec.Vec.deref v2
+      let out7 ← text.append out6 s6
+      let s7 ←
+        lift (Array.to_slice (Array.make 3#usize [ 32#u8, 84#u8, 61#u8 ]))
+      let out8 ← text.append out7 s7
+      let i2 ← lift (UScalar.cast .Usize h.t)
+      let v3 ← text.decimal i2
+      let s8 := alloc.vec.Vec.deref v3
+      text.append out8 s8
+    else ok out2
+  let s3 ←
+    lift (Array.to_slice
+      (Array.make 7#usize [ 32#u8, 66#u8, 89#u8, 84#u8, 69#u8, 83#u8, 61#u8 ]))
+  let out4 ← text.append out3 s3
+  let v1 ← text.decimal h.bytes
+  let s4 := alloc.vec.Vec.deref v1
+  let out5 ← text.append out4 s4
+  let s5 ←
+    lift (Array.to_slice
+      (Array.make 7#usize [ 32#u8, 76#u8, 73#u8, 78#u8, 69#u8, 83#u8, 61#u8 ]))
+  let out6 ← text.append out5 s5
+  let v2 ← text.decimal h.k
+  let s6 := alloc.vec.Vec.deref v2
+  let out7 ← text.append out6 s6
+  let out8 ← alloc.vec.Vec.push out7 43#u8
+  let v3 ← text.decimal h.p
+  let s7 := alloc.vec.Vec.deref v3
+  text.append out8 s7
+
+/-- [keyshare_core::text::check20]:
+    Source: 'core/src/text.rs', lines 301:0-304:1
+    Visibility: public -/
+def text.check20
+  {H : Type _} (HashInst : text.Hash H) (hash : H) (msg : Slice Std.U8) :
+  Result Std.U32
+  := do
+  let d ← HashInst.sha512 hash msg
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) d
+      0#usize
+  let i1 ← lift (UScalar.cast .U32 i)
+  let i2 ← i1 <<< 12#i32
+  let i3 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) d
+      1#usize
+  let i4 ← lift (UScalar.cast .U32 i3)
+  let i5 ← i4 <<< 4#i32
+  let i6 ← lift (i2 ||| i5)
+  let i7 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) d
+      2#usize
+  let i8 ← lift (UScalar.cast .U32 i7)
+  let i9 ← i8 >>> 4#i32
+  ok (i6 ||| i9)
+
+/-- [keyshare_core::text::header_check]:
+    Source: 'core/src/text.rs', lines 307:0-311:1
+    Visibility: public -/
+def text.header_check
+  {H : Type _} (HashInst : text.Hash H) (hash : H) (h : text.Header) :
+  Result Std.U32
+  := do
+  let s ←
+    lift (Array.to_slice
+      (Array.make 19#usize [
+        107#u8, 101#u8, 121#u8, 115#u8, 104#u8, 97#u8, 114#u8, 101#u8, 32#u8,
+        118#u8, 50#u8, 32#u8, 104#u8, 101#u8, 97#u8, 100#u8, 101#u8, 114#u8,
+        0#u8
+        ]))
+  let msg ← text.from_bytes s
+  let v ← text.canonical h
+  let s1 := alloc.vec.Vec.deref v
+  let msg1 ← text.append msg s1
+  let s2 := alloc.vec.Vec.deref msg1
+  text.check20 HashInst hash s2
+
+/-- [keyshare_core::text::render_header]:
+    Source: 'core/src/text.rs', lines 314:0-319:1
+    Visibility: public -/
+def text.render_header
+  {H : Type _} (HashInst : text.Hash H) (hash : H) (h : text.Header) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let out ← text.canonical h
+  let s ←
+    lift (Array.to_slice
+      (Array.make 7#usize [ 32#u8, 67#u8, 72#u8, 69#u8, 67#u8, 75#u8, 61#u8 ]))
+  let out1 ← text.append out s
+  let i ← text.header_check HashInst hash h
+  let v ← text.encode20 i
+  let s1 := alloc.vec.Vec.deref v
+  text.append out1 s1
+
+/-- [keyshare_core::text::is_space]:
+    Source: 'core/src/text.rs', lines 321:0-323:1 -/
+def text.is_space (c : Std.U8) : Result Bool := do
+  if c = 32#u8
+  then ok true
+  else
+    if c = 9#u8
+    then ok true
+    else
+      if c = 10#u8
+      then ok true
+      else
+        if c = 13#u8
+        then ok true
+        else if c = 11#u8
+             then ok true
+             else ok (c = 12#u8)
+
+/-- [keyshare_core::text::upper]:
+    Source: 'core/src/text.rs', lines 325:0-327:1 -/
+def text.upper (c : Std.U8) : Result Std.U8 := do
+  if c >= 97#u8
+  then if c <= 122#u8
+       then c - 32#u8
+       else ok c
+  else ok c
+
+/-- [keyshare_core::text::words]: loop 0:
+    Source: 'core/src/text.rs', lines 336:4-347:5
+    Visibility: public -/
+@[rust_loop]
+def text.words_loop
+  (line : Slice Std.U8) (bytes : alloc.vec.Vec Std.U8)
+  (lens : alloc.vec.Vec Std.Usize) (cur : Std.Usize) (i : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.Usize) × Std.Usize)
+  := do
+  let i1 := Slice.len line
+  if i < i1
+  then
+    let i2 ← Slice.index_usize line i
+    let b ← text.is_space i2
+    let (bytes1, lens1, cur1) ←
+      if b
+      then
+        do
+        let (v, i3) ←
+          if cur > 0#usize
+          then do
+               let lens2 ← alloc.vec.Vec.push lens cur
+               ok (lens2, 0#usize)
+          else ok (lens, cur)
+        ok (bytes, v, i3)
+      else
+        do
+        let i3 ← text.upper i2
+        let bytes2 ← alloc.vec.Vec.push bytes i3
+        let cur2 ← cur + 1#usize
+        ok (bytes2, lens, cur2)
+    let i3 ← i + 1#usize
+    text.words_loop line bytes1 lens1 cur1 i3
+  else ok (bytes, lens, cur)
+partial_fixpoint
+
+/-- [keyshare_core::text::words]:
+    Source: 'core/src/text.rs', lines 331:0-352:1
+    Visibility: public -/
+def text.words
+  (line : Slice Std.U8) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.Usize))
+  := do
+  let (bytes, lens, cur) ←
+    text.words_loop line (alloc.vec.Vec.new Std.U8) (alloc.vec.Vec.new
+      Std.Usize) 0#usize 0#usize
+  if cur > 0#usize
+  then let lens1 ← alloc.vec.Vec.push lens cur
+       ok (bytes, lens1)
+  else ok (bytes, lens)
+
+/-- [keyshare_core::text::field]: loop 1:
+    Source: 'core/src/text.rs', lines 369:4-372:5 -/
+@[rust_loop]
+def text.field_loop0_loop0
+  (bytes : Slice Std.U8) (start : Std.Usize) (len : Std.Usize)
+  (v : alloc.vec.Vec Std.U8) (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if j < len
+  then
+    let i ← start + j
+    let i1 ← Slice.index_usize bytes i
+    let v1 ← alloc.vec.Vec.push v i1
+    let j1 ← j + 1#usize
+    text.field_loop0_loop0 bytes start len v1 j1
+  else ok v
+partial_fixpoint
+
+/-- [keyshare_core::text::field]: loop 0:
+    Source: 'core/src/text.rs', lines 361:4-374:1 -/
+@[rust_loop]
+def text.field_loop0
+  (bytes : Slice Std.U8) (start : Std.Usize) (len : Std.Usize)
+  («name» : Slice Std.U8) (i : Std.Usize) :
+  Result (Option (alloc.vec.Vec Std.U8))
+  := do
+  let i1 := Slice.len «name»
+  if i < i1
+  then
+    let i2 ← start + i
+    let i3 ← Slice.index_usize bytes i2
+    let i4 ← Slice.index_usize «name» i
+    if i3 != i4
+    then ok none
+    else let i5 ← i + 1#usize
+         text.field_loop0 bytes start len «name» i5
+  else
+    let j := Slice.len «name»
+    let v ←
+      text.field_loop0_loop0 bytes start len (alloc.vec.Vec.new Std.U8) j
+    ok (some v)
+partial_fixpoint
+
+/-- [keyshare_core::text::field]:
+    Source: 'core/src/text.rs', lines 356:0-374:1 -/
+def text.field
+  (bytes : Slice Std.U8) (start : Std.Usize) (len : Std.Usize)
+  («name» : Slice Std.U8) :
+  Result (Option (alloc.vec.Vec Std.U8))
+  := do
+  let i := Slice.len «name»
+  if len < i
+  then ok none
+  else text.field_loop0 bytes start len «name» 0#usize
+
+/-- [keyshare_core::text::parse_id]: loop 0:
+    Source: 'core/src/text.rs', lines 394:4-399:5
+    Visibility: public -/
+@[rust_loop]
+def text.parse_id_loop
+  (s : Slice Std.U8) (c : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := Slice.len s
+  if i < i1
+  then
+    let i2 ← Slice.index_usize s i
+    let c1 ← if i2 != 45#u8
+               then alloc.vec.Vec.push c i2
+               else ok c
+    let i3 ← i + 1#usize
+    text.parse_id_loop s c1 i3
+  else ok c
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_id]:
+    Source: 'core/src/text.rs', lines 391:0-404:1
+    Visibility: public -/
+def text.parse_id
+  (s : Slice Std.U8) : Result (Option (alloc.vec.Vec Std.U8)) := do
+  let c ← text.parse_id_loop s (alloc.vec.Vec.new Std.U8) 0#usize
+  let i := alloc.vec.Vec.len c
+  if i != 8#usize
+  then ok none
+  else let s1 := alloc.vec.Vec.deref c
+       text.b32_decode s1
+
+/-- [keyshare_core::text::parse_lines_field]: loop 0:
+    Source: 'core/src/text.rs', lines 410:4-415:5 -/
+@[rust_loop]
+def text.parse_lines_field_loop0
+  (s : Slice Std.U8) (plus : Std.Usize) (i : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i1 := Slice.len s
+  if i < i1
+  then
+    let i2 ← Slice.index_usize s i
+    let plus1 ←
+      if i2 = 43#u8
+      then let i3 := Slice.len s
+           if plus = i3
+           then ok i
+           else ok plus
+      else ok plus
+    let i3 ← i + 1#usize
+    text.parse_lines_field_loop0 s plus1 i3
+  else ok plus
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_lines_field]: loop 1:
+    Source: 'core/src/text.rs', lines 422:4-429:5 -/
+@[rust_loop]
+def text.parse_lines_field_loop1
+  (s : Slice Std.U8) (plus : Std.Usize) (a : alloc.vec.Vec Std.U8)
+  (b : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U8))
+  := do
+  let i1 := Slice.len s
+  if i < i1
+  then
+    let (a1, b1) ←
+      if i < plus
+      then
+        do
+        let i2 ← Slice.index_usize s i
+        let a2 ← alloc.vec.Vec.push a i2
+        ok (a2, b)
+      else
+        do
+        let v ←
+          if i > plus
+          then do
+               let i2 ← Slice.index_usize s i
+               alloc.vec.Vec.push b i2
+          else ok b
+        ok (a, v)
+    let i2 ← i + 1#usize
+    text.parse_lines_field_loop1 s plus a1 b1 i2
+  else ok (a, b)
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_lines_field]:
+    Source: 'core/src/text.rs', lines 407:0-434:1 -/
+def text.parse_lines_field
+  (s : Slice Std.U8) : Result (Option (Std.Usize × Std.Usize)) := do
+  let plus := Slice.len s
+  let plus1 ← text.parse_lines_field_loop0 s plus 0#usize
+  let i := Slice.len s
+  if plus1 = i
+  then ok none
+  else
+    let (a, b) ←
+      text.parse_lines_field_loop1 s plus1 (alloc.vec.Vec.new Std.U8)
+        (alloc.vec.Vec.new Std.U8) 0#usize
+    let s1 := alloc.vec.Vec.deref a
+    let o ← text.parse_decimal s1
+    let s2 := alloc.vec.Vec.deref b
+    let o1 ← text.parse_decimal s2
+    match o with
+    | none => ok none
+    | some k => match o1 with
+                | none => ok none
+                | some p => ok (some (k, p))
+
+/-- [keyshare_core::text::byte_value]:
+    Source: 'core/src/text.rs', lines 436:0-438:1 -/
+def text.byte_value (v : Std.Usize) : Result (Option Std.U8) := do
+  if v > 255#usize
+  then ok none
+  else let i ← lift (UScalar.cast .U8 v)
+       ok (some i)
+
+/-- [keyshare_core::text::parse_header]: loop 0:
+    Source: 'core/src/text.rs', lines 462:4-466:5
+    Visibility: public -/
+@[rust_loop]
+def text.parse_header_loop
+  (lens : alloc.vec.Vec Std.Usize) (n : Std.Usize)
+  (starts : alloc.vec.Vec Std.Usize) (s : Std.Usize) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.Usize)
+  := do
+  if i < n
+  then
+    let starts1 ← alloc.vec.Vec.push starts s
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+        lens i
+    let s1 ← s + i1
+    let i2 ← i + 1#usize
+    text.parse_header_loop lens n starts1 s1 i2
+  else ok starts
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_header]:
+    Source: 'core/src/text.rs', lines 453:0-575:1
+    Visibility: public -/
+def text.parse_header
+  {H : Type _} (HashInst : text.Hash H) (hash : H) (line : Slice Std.U8) :
+  Result (core.result.Result text.Header text.HeaderError)
+  := do
+  let (ws, lens) ← text.words line
+  let n := alloc.vec.Vec.len lens
+  if n = 0#usize
+  then ok (core.result.Result.Err text.HeaderError.NotHeader)
+  else
+    let starts ←
+      text.parse_header_loop lens n (alloc.vec.Vec.new Std.Usize) 0#usize
+        0#usize
+    let s := alloc.vec.Vec.deref ws
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+        starts 0#usize
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+        lens 0#usize
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 10#usize [
+          75#u8, 69#u8, 89#u8, 83#u8, 72#u8, 65#u8, 82#u8, 69#u8, 45#u8, 50#u8
+          ]))
+    let o ← text.field s i i1 s1
+    match o with
+    | none => ok (core.result.Result.Err text.HeaderError.NotHeader)
+    | some rest =>
+      let b ← alloc.vec.Vec.is_empty rest
+      if b
+      then
+        if n < 2#usize
+        then ok (core.result.Result.Err text.HeaderError.BadField)
+        else
+          let s2 := alloc.vec.Vec.deref ws
+          let i2 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              Std.Usize) starts 1#usize
+          let i3 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              Std.Usize) lens 1#usize
+          let s3 ←
+            lift (Array.to_slice
+              (Array.make 5#usize [ 83#u8, 72#u8, 65#u8, 82#u8, 69#u8 ]))
+          let o1 ← text.field s2 i2 i3 s3
+          let share ←
+            match o1 with
+            | none => ok false
+            | some rest1 => alloc.vec.Vec.is_empty rest1
+          let s4 := alloc.vec.Vec.deref ws
+          let s5 ←
+            lift (Array.to_slice
+              (Array.make 10#usize [
+                67#u8, 73#u8, 80#u8, 72#u8, 69#u8, 82#u8, 84#u8, 69#u8, 88#u8,
+                84#u8
+                ]))
+          let o2 ← text.field s4 i2 i3 s5
+          let cipher ←
+            match o2 with
+            | none => ok false
+            | some rest1 => alloc.vec.Vec.is_empty rest1
+          if share
+          then
+            let want ← if share
+                         then ok 9#usize
+                         else ok 6#usize
+            if n != want
+            then ok (core.result.Result.Err text.HeaderError.BadField)
+            else
+              let s6 := alloc.vec.Vec.deref ws
+              let i4 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  Std.Usize) starts 2#usize
+              let i5 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  Std.Usize) lens 2#usize
+              let s7 ←
+                lift (Array.to_slice
+                  (Array.make 3#usize [ 73#u8, 68#u8, 61#u8 ]))
+              let o3 ← text.field s6 i4 i5 s7
+              match o3 with
+              | none => ok (core.result.Result.Err text.HeaderError.BadField)
+              | some v =>
+                let s8 := alloc.vec.Vec.deref v
+                let o4 ← text.parse_id s8
+                match o4 with
+                | none => ok (core.result.Result.Err text.HeaderError.BadField)
+                | some id =>
+                  if share
+                  then
+                    let s9 := alloc.vec.Vec.deref ws
+                    let i6 ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                        starts 3#usize
+                    let i7 ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice Std.Usize) lens
+                        3#usize
+                    let s10 ←
+                      lift (Array.to_slice
+                        (Array.make 2#usize [ 88#u8, 61#u8 ]))
+                    let o5 ← text.field s9 i6 i7 s10
+                    match o5 with
+                    | none =>
+                      ok (core.result.Result.Err text.HeaderError.BadField)
+                    | some v1 =>
+                      let s11 := alloc.vec.Vec.deref v1
+                      let o6 ← text.parse_decimal s11
+                      match o6 with
+                      | none =>
+                        ok (core.result.Result.Err text.HeaderError.BadField)
+                      | some d =>
+                        let o7 ← text.byte_value d
+                        match o7 with
+                        | none =>
+                          ok (core.result.Result.Err text.HeaderError.BadField)
+                        | some b1 =>
+                          let s12 := alloc.vec.Vec.deref ws
+                          let i8 ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                              starts 4#usize
+                          let i9 ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                              lens 4#usize
+                          let s13 ←
+                            lift (Array.to_slice
+                              (Array.make 2#usize [ 78#u8, 61#u8 ]))
+                          let o8 ← text.field s12 i8 i9 s13
+                          match o8 with
+                          | none =>
+                            ok (core.result.Result.Err
+                              text.HeaderError.BadField)
+                          | some v2 =>
+                            let s14 := alloc.vec.Vec.deref v2
+                            let o9 ← text.parse_decimal s14
+                            match o9 with
+                            | none =>
+                              ok (core.result.Result.Err
+                                text.HeaderError.BadField)
+                            | some d1 =>
+                              let o10 ← text.byte_value d1
+                              match o10 with
+                              | none =>
+                                ok (core.result.Result.Err
+                                  text.HeaderError.BadField)
+                              | some b2 =>
+                                let s15 := alloc.vec.Vec.deref ws
+                                let i10 ←
+                                  alloc.vec.Vec.index
+                                    (core.slice.index.SliceIndexUsizeSlice
+                                    Std.Usize) starts 5#usize
+                                let i11 ←
+                                  alloc.vec.Vec.index
+                                    (core.slice.index.SliceIndexUsizeSlice
+                                    Std.Usize) lens 5#usize
+                                let s16 ←
+                                  lift (Array.to_slice
+                                    (Array.make 2#usize [ 84#u8, 61#u8 ]))
+                                let o11 ← text.field s15 i10 i11 s16
+                                match o11 with
+                                | none =>
+                                  ok (core.result.Result.Err
+                                    text.HeaderError.BadField)
+                                | some v3 =>
+                                  let s17 := alloc.vec.Vec.deref v3
+                                  let o12 ← text.parse_decimal s17
+                                  match o12 with
+                                  | none =>
+                                    ok (core.result.Result.Err
+                                      text.HeaderError.BadField)
+                                  | some d2 =>
+                                    let o13 ← text.byte_value d2
+                                    match o13 with
+                                    | none =>
+                                      ok (core.result.Result.Err
+                                        text.HeaderError.BadField)
+                                    | some b3 =>
+                                      let s18 := alloc.vec.Vec.deref ws
+                                      let i12 ←
+                                        alloc.vec.Vec.index
+                                          (core.slice.index.SliceIndexUsizeSlice
+                                          Std.Usize) starts 6#usize
+                                      let i13 ←
+                                        alloc.vec.Vec.index
+                                          (core.slice.index.SliceIndexUsizeSlice
+                                          Std.Usize) lens 6#usize
+                                      let s19 ←
+                                        lift (Array.to_slice
+                                          (Array.make 6#usize [
+                                            66#u8, 89#u8, 84#u8, 69#u8, 83#u8,
+                                            61#u8
+                                            ]))
+                                      let o14 ← text.field s18 i12 i13 s19
+                                      match o14 with
+                                      | none =>
+                                        ok (core.result.Result.Err
+                                          text.HeaderError.BadField)
+                                      | some v4 =>
+                                        let s20 := alloc.vec.Vec.deref v4
+                                        let o15 ← text.parse_decimal s20
+                                        match o15 with
+                                        | none =>
+                                          ok (core.result.Result.Err
+                                            text.HeaderError.BadField)
+                                        | some d3 =>
+                                          let s21 := alloc.vec.Vec.deref ws
+                                          let i14 ← 6#usize + 1#usize
+                                          let i15 ←
+                                            alloc.vec.Vec.index
+                                              (core.slice.index.SliceIndexUsizeSlice
+                                              Std.Usize) starts i14
+                                          let i16 ←
+                                            alloc.vec.Vec.index
+                                              (core.slice.index.SliceIndexUsizeSlice
+                                              Std.Usize) lens i14
+                                          let s22 ←
+                                            lift (Array.to_slice
+                                              (Array.make 6#usize [
+                                                76#u8, 73#u8, 78#u8, 69#u8,
+                                                83#u8, 61#u8
+                                                ]))
+                                          let o16 ←
+                                            text.field s21 i15 i16 s22
+                                          match o16 with
+                                          | none =>
+                                            ok (core.result.Result.Err
+                                              text.HeaderError.BadField)
+                                          | some v5 =>
+                                            let s23 := alloc.vec.Vec.deref v5
+                                            let o17 ←
+                                              text.parse_lines_field s23
+                                            match o17 with
+                                            | none =>
+                                              ok (core.result.Result.Err
+                                                text.HeaderError.BadField)
+                                            | some kp =>
+                                              let (k, p) := kp
+                                              let s24 := alloc.vec.Vec.deref ws
+                                              let i17 ← 6#usize + 2#usize
+                                              let i18 ←
+                                                alloc.vec.Vec.index
+                                                  (core.slice.index.SliceIndexUsizeSlice
+                                                  Std.Usize) starts i17
+                                              let i19 ←
+                                                alloc.vec.Vec.index
+                                                  (core.slice.index.SliceIndexUsizeSlice
+                                                  Std.Usize) lens i17
+                                              let s25 ←
+                                                lift (Array.to_slice
+                                                  (Array.make 6#usize [
+                                                    67#u8, 72#u8, 69#u8, 67#u8,
+                                                    75#u8, 61#u8
+                                                    ]))
+                                              let o18 ←
+                                                text.field s24 i18 i19 s25
+                                              match o18 with
+                                              | none =>
+                                                ok (core.result.Result.Err
+                                                  text.HeaderError.BadField)
+                                              | some v6 =>
+                                                let s26 :=
+                                                  alloc.vec.Vec.deref v6
+                                                let o19 ← text.decode20 s26
+                                                match o19 with
+                                                | none =>
+                                                  ok (core.result.Result.Err
+                                                    text.HeaderError.BadField)
+                                                | some c =>
+                                                  let b4 ←
+                                                    text.header_valid
+                                                      {
+                                                        share,
+                                                        x := b1,
+                                                        n := b2,
+                                                        t := b3,
+                                                        id,
+                                                        bytes := d3,
+                                                        k,
+                                                        p
+                                                      }
+                                                  if b4
+                                                  then
+                                                    let i20 ←
+                                                      text.header_check
+                                                        HashInst hash
+                                                        {
+                                                          share,
+                                                          x := b1,
+                                                          n := b2,
+                                                          t := b3,
+                                                          id,
+                                                          bytes := d3,
+                                                          k,
+                                                          p
+                                                        }
+                                                    if i20 != c
+                                                    then
+                                                      ok
+                                                        (core.result.Result.Err
+                                                        text.HeaderError.Checksum)
+                                                    else
+                                                      ok (core.result.Result.Ok
+                                                        {
+                                                          share,
+                                                          x := b1,
+                                                          n := b2,
+                                                          t := b3,
+                                                          id,
+                                                          bytes := d3,
+                                                          k,
+                                                          p
+                                                        })
+                                                  else
+                                                    ok (core.result.Result.Err
+                                                      text.HeaderError.OutOfRange)
+                  else
+                    let s9 := alloc.vec.Vec.deref ws
+                    let i6 ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                        starts 3#usize
+                    let i7 ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice Std.Usize) lens
+                        3#usize
+                    let s10 ←
+                      lift (Array.to_slice
+                        (Array.make 6#usize [
+                          66#u8, 89#u8, 84#u8, 69#u8, 83#u8, 61#u8
+                          ]))
+                    let o5 ← text.field s9 i6 i7 s10
+                    match o5 with
+                    | none =>
+                      ok (core.result.Result.Err text.HeaderError.BadField)
+                    | some v1 =>
+                      let s11 := alloc.vec.Vec.deref v1
+                      let o6 ← text.parse_decimal s11
+                      match o6 with
+                      | none =>
+                        ok (core.result.Result.Err text.HeaderError.BadField)
+                      | some d =>
+                        let s12 := alloc.vec.Vec.deref ws
+                        let i8 ← 3#usize + 1#usize
+                        let i9 ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                            starts i8
+                        let i10 ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                            lens i8
+                        let s13 ←
+                          lift (Array.to_slice
+                            (Array.make 6#usize [
+                              76#u8, 73#u8, 78#u8, 69#u8, 83#u8, 61#u8
+                              ]))
+                        let o7 ← text.field s12 i9 i10 s13
+                        match o7 with
+                        | none =>
+                          ok (core.result.Result.Err text.HeaderError.BadField)
+                        | some v2 =>
+                          let s14 := alloc.vec.Vec.deref v2
+                          let o8 ← text.parse_lines_field s14
+                          match o8 with
+                          | none =>
+                            ok (core.result.Result.Err
+                              text.HeaderError.BadField)
+                          | some kp =>
+                            let (k, p) := kp
+                            let s15 := alloc.vec.Vec.deref ws
+                            let i11 ← 3#usize + 2#usize
+                            let i12 ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexUsizeSlice
+                                Std.Usize) starts i11
+                            let i13 ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexUsizeSlice
+                                Std.Usize) lens i11
+                            let s16 ←
+                              lift (Array.to_slice
+                                (Array.make 6#usize [
+                                  67#u8, 72#u8, 69#u8, 67#u8, 75#u8, 61#u8
+                                  ]))
+                            let o9 ← text.field s15 i12 i13 s16
+                            match o9 with
+                            | none =>
+                              ok (core.result.Result.Err
+                                text.HeaderError.BadField)
+                            | some v3 =>
+                              let s17 := alloc.vec.Vec.deref v3
+                              let o10 ← text.decode20 s17
+                              match o10 with
+                              | none =>
+                                ok (core.result.Result.Err
+                                  text.HeaderError.BadField)
+                              | some c =>
+                                let b1 ←
+                                  text.header_valid
+                                    {
+                                      share,
+                                      x := 0#u8,
+                                      n := 0#u8,
+                                      t := 0#u8,
+                                      id,
+                                      bytes := d,
+                                      k,
+                                      p
+                                    }
+                                if b1
+                                then
+                                  let i14 ←
+                                    text.header_check HashInst hash
+                                      {
+                                        share,
+                                        x := 0#u8,
+                                        n := 0#u8,
+                                        t := 0#u8,
+                                        id,
+                                        bytes := d,
+                                        k,
+                                        p
+                                      }
+                                  if i14 != c
+                                  then
+                                    ok (core.result.Result.Err
+                                      text.HeaderError.Checksum)
+                                  else
+                                    ok (core.result.Result.Ok
+                                      {
+                                        share,
+                                        x := 0#u8,
+                                        n := 0#u8,
+                                        t := 0#u8,
+                                        id,
+                                        bytes := d,
+                                        k,
+                                        p
+                                      })
+                                else
+                                  ok (core.result.Result.Err
+                                    text.HeaderError.OutOfRange)
+          else
+            if cipher
+            then
+              let want ← if share
+                           then ok 9#usize
+                           else ok 6#usize
+              if n != want
+              then ok (core.result.Result.Err text.HeaderError.BadField)
+              else
+                let s6 := alloc.vec.Vec.deref ws
+                let i4 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    Std.Usize) starts 2#usize
+                let i5 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    Std.Usize) lens 2#usize
+                let s7 ←
+                  lift (Array.to_slice
+                    (Array.make 3#usize [ 73#u8, 68#u8, 61#u8 ]))
+                let o3 ← text.field s6 i4 i5 s7
+                match o3 with
+                | none => ok (core.result.Result.Err text.HeaderError.BadField)
+                | some v =>
+                  let s8 := alloc.vec.Vec.deref v
+                  let o4 ← text.parse_id s8
+                  match o4 with
+                  | none =>
+                    ok (core.result.Result.Err text.HeaderError.BadField)
+                  | some id =>
+                    if share
+                    then
+                      let s9 := alloc.vec.Vec.deref ws
+                      let i6 ←
+                        alloc.vec.Vec.index
+                          (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                          starts 3#usize
+                      let i7 ←
+                        alloc.vec.Vec.index
+                          (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                          lens 3#usize
+                      let s10 ←
+                        lift (Array.to_slice
+                          (Array.make 2#usize [ 88#u8, 61#u8 ]))
+                      let o5 ← text.field s9 i6 i7 s10
+                      match o5 with
+                      | none =>
+                        ok (core.result.Result.Err text.HeaderError.BadField)
+                      | some v1 =>
+                        let s11 := alloc.vec.Vec.deref v1
+                        let o6 ← text.parse_decimal s11
+                        match o6 with
+                        | none =>
+                          ok (core.result.Result.Err text.HeaderError.BadField)
+                        | some d =>
+                          let o7 ← text.byte_value d
+                          match o7 with
+                          | none =>
+                            ok (core.result.Result.Err
+                              text.HeaderError.BadField)
+                          | some b1 =>
+                            let s12 := alloc.vec.Vec.deref ws
+                            let i8 ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexUsizeSlice
+                                Std.Usize) starts 4#usize
+                            let i9 ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexUsizeSlice
+                                Std.Usize) lens 4#usize
+                            let s13 ←
+                              lift (Array.to_slice
+                                (Array.make 2#usize [ 78#u8, 61#u8 ]))
+                            let o8 ← text.field s12 i8 i9 s13
+                            match o8 with
+                            | none =>
+                              ok (core.result.Result.Err
+                                text.HeaderError.BadField)
+                            | some v2 =>
+                              let s14 := alloc.vec.Vec.deref v2
+                              let o9 ← text.parse_decimal s14
+                              match o9 with
+                              | none =>
+                                ok (core.result.Result.Err
+                                  text.HeaderError.BadField)
+                              | some d1 =>
+                                let o10 ← text.byte_value d1
+                                match o10 with
+                                | none =>
+                                  ok (core.result.Result.Err
+                                    text.HeaderError.BadField)
+                                | some b2 =>
+                                  let s15 := alloc.vec.Vec.deref ws
+                                  let i10 ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexUsizeSlice
+                                      Std.Usize) starts 5#usize
+                                  let i11 ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexUsizeSlice
+                                      Std.Usize) lens 5#usize
+                                  let s16 ←
+                                    lift (Array.to_slice
+                                      (Array.make 2#usize [ 84#u8, 61#u8 ]))
+                                  let o11 ← text.field s15 i10 i11 s16
+                                  match o11 with
+                                  | none =>
+                                    ok (core.result.Result.Err
+                                      text.HeaderError.BadField)
+                                  | some v3 =>
+                                    let s17 := alloc.vec.Vec.deref v3
+                                    let o12 ← text.parse_decimal s17
+                                    match o12 with
+                                    | none =>
+                                      ok (core.result.Result.Err
+                                        text.HeaderError.BadField)
+                                    | some d2 =>
+                                      let o13 ← text.byte_value d2
+                                      match o13 with
+                                      | none =>
+                                        ok (core.result.Result.Err
+                                          text.HeaderError.BadField)
+                                      | some b3 =>
+                                        let s18 := alloc.vec.Vec.deref ws
+                                        let i12 ←
+                                          alloc.vec.Vec.index
+                                            (core.slice.index.SliceIndexUsizeSlice
+                                            Std.Usize) starts 6#usize
+                                        let i13 ←
+                                          alloc.vec.Vec.index
+                                            (core.slice.index.SliceIndexUsizeSlice
+                                            Std.Usize) lens 6#usize
+                                        let s19 ←
+                                          lift (Array.to_slice
+                                            (Array.make 6#usize [
+                                              66#u8, 89#u8, 84#u8, 69#u8,
+                                              83#u8, 61#u8
+                                              ]))
+                                        let o14 ← text.field s18 i12 i13 s19
+                                        match o14 with
+                                        | none =>
+                                          ok (core.result.Result.Err
+                                            text.HeaderError.BadField)
+                                        | some v4 =>
+                                          let s20 := alloc.vec.Vec.deref v4
+                                          let o15 ← text.parse_decimal s20
+                                          match o15 with
+                                          | none =>
+                                            ok (core.result.Result.Err
+                                              text.HeaderError.BadField)
+                                          | some d3 =>
+                                            let s21 := alloc.vec.Vec.deref ws
+                                            let i14 ← 6#usize + 1#usize
+                                            let i15 ←
+                                              alloc.vec.Vec.index
+                                                (core.slice.index.SliceIndexUsizeSlice
+                                                Std.Usize) starts i14
+                                            let i16 ←
+                                              alloc.vec.Vec.index
+                                                (core.slice.index.SliceIndexUsizeSlice
+                                                Std.Usize) lens i14
+                                            let s22 ←
+                                              lift (Array.to_slice
+                                                (Array.make 6#usize [
+                                                  76#u8, 73#u8, 78#u8, 69#u8,
+                                                  83#u8, 61#u8
+                                                  ]))
+                                            let o16 ←
+                                              text.field s21 i15 i16 s22
+                                            match o16 with
+                                            | none =>
+                                              ok (core.result.Result.Err
+                                                text.HeaderError.BadField)
+                                            | some v5 =>
+                                              let s23 := alloc.vec.Vec.deref v5
+                                              let o17 ←
+                                                text.parse_lines_field s23
+                                              match o17 with
+                                              | none =>
+                                                ok (core.result.Result.Err
+                                                  text.HeaderError.BadField)
+                                              | some kp =>
+                                                let (k, p) := kp
+                                                let s24 :=
+                                                  alloc.vec.Vec.deref ws
+                                                let i17 ← 6#usize + 2#usize
+                                                let i18 ←
+                                                  alloc.vec.Vec.index
+                                                    (core.slice.index.SliceIndexUsizeSlice
+                                                    Std.Usize) starts i17
+                                                let i19 ←
+                                                  alloc.vec.Vec.index
+                                                    (core.slice.index.SliceIndexUsizeSlice
+                                                    Std.Usize) lens i17
+                                                let s25 ←
+                                                  lift (Array.to_slice
+                                                    (Array.make 6#usize [
+                                                      67#u8, 72#u8, 69#u8,
+                                                      67#u8, 75#u8, 61#u8
+                                                      ]))
+                                                let o18 ←
+                                                  text.field s24 i18 i19 s25
+                                                match o18 with
+                                                | none =>
+                                                  ok (core.result.Result.Err
+                                                    text.HeaderError.BadField)
+                                                | some v6 =>
+                                                  let s26 :=
+                                                    alloc.vec.Vec.deref v6
+                                                  let o19 ← text.decode20 s26
+                                                  match o19 with
+                                                  | none =>
+                                                    ok (core.result.Result.Err
+                                                      text.HeaderError.BadField)
+                                                  | some c =>
+                                                    let b4 ←
+                                                      text.header_valid
+                                                        {
+                                                          share,
+                                                          x := b1,
+                                                          n := b2,
+                                                          t := b3,
+                                                          id,
+                                                          bytes := d3,
+                                                          k,
+                                                          p
+                                                        }
+                                                    if b4
+                                                    then
+                                                      let i20 ←
+                                                        text.header_check
+                                                          HashInst hash
+                                                          {
+                                                            share,
+                                                            x := b1,
+                                                            n := b2,
+                                                            t := b3,
+                                                            id,
+                                                            bytes := d3,
+                                                            k,
+                                                            p
+                                                          }
+                                                      if i20 != c
+                                                      then
+                                                        ok
+                                                          (core.result.Result.Err
+                                                          text.HeaderError.Checksum)
+                                                      else
+                                                        ok
+                                                          (core.result.Result.Ok
+                                                          {
+                                                            share,
+                                                            x := b1,
+                                                            n := b2,
+                                                            t := b3,
+                                                            id,
+                                                            bytes := d3,
+                                                            k,
+                                                            p
+                                                          })
+                                                    else
+                                                      ok
+                                                        (core.result.Result.Err
+                                                        text.HeaderError.OutOfRange)
+                    else
+                      let s9 := alloc.vec.Vec.deref ws
+                      let i6 ←
+                        alloc.vec.Vec.index
+                          (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                          starts 3#usize
+                      let i7 ←
+                        alloc.vec.Vec.index
+                          (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                          lens 3#usize
+                      let s10 ←
+                        lift (Array.to_slice
+                          (Array.make 6#usize [
+                            66#u8, 89#u8, 84#u8, 69#u8, 83#u8, 61#u8
+                            ]))
+                      let o5 ← text.field s9 i6 i7 s10
+                      match o5 with
+                      | none =>
+                        ok (core.result.Result.Err text.HeaderError.BadField)
+                      | some v1 =>
+                        let s11 := alloc.vec.Vec.deref v1
+                        let o6 ← text.parse_decimal s11
+                        match o6 with
+                        | none =>
+                          ok (core.result.Result.Err text.HeaderError.BadField)
+                        | some d =>
+                          let s12 := alloc.vec.Vec.deref ws
+                          let i8 ← 3#usize + 1#usize
+                          let i9 ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                              starts i8
+                          let i10 ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                              lens i8
+                          let s13 ←
+                            lift (Array.to_slice
+                              (Array.make 6#usize [
+                                76#u8, 73#u8, 78#u8, 69#u8, 83#u8, 61#u8
+                                ]))
+                          let o7 ← text.field s12 i9 i10 s13
+                          match o7 with
+                          | none =>
+                            ok (core.result.Result.Err
+                              text.HeaderError.BadField)
+                          | some v2 =>
+                            let s14 := alloc.vec.Vec.deref v2
+                            let o8 ← text.parse_lines_field s14
+                            match o8 with
+                            | none =>
+                              ok (core.result.Result.Err
+                                text.HeaderError.BadField)
+                            | some kp =>
+                              let (k, p) := kp
+                              let s15 := alloc.vec.Vec.deref ws
+                              let i11 ← 3#usize + 2#usize
+                              let i12 ←
+                                alloc.vec.Vec.index
+                                  (core.slice.index.SliceIndexUsizeSlice
+                                  Std.Usize) starts i11
+                              let i13 ←
+                                alloc.vec.Vec.index
+                                  (core.slice.index.SliceIndexUsizeSlice
+                                  Std.Usize) lens i11
+                              let s16 ←
+                                lift (Array.to_slice
+                                  (Array.make 6#usize [
+                                    67#u8, 72#u8, 69#u8, 67#u8, 75#u8, 61#u8
+                                    ]))
+                              let o9 ← text.field s15 i12 i13 s16
+                              match o9 with
+                              | none =>
+                                ok (core.result.Result.Err
+                                  text.HeaderError.BadField)
+                              | some v3 =>
+                                let s17 := alloc.vec.Vec.deref v3
+                                let o10 ← text.decode20 s17
+                                match o10 with
+                                | none =>
+                                  ok (core.result.Result.Err
+                                    text.HeaderError.BadField)
+                                | some c =>
+                                  let b1 ←
+                                    text.header_valid
+                                      {
+                                        share,
+                                        x := 0#u8,
+                                        n := 0#u8,
+                                        t := 0#u8,
+                                        id,
+                                        bytes := d,
+                                        k,
+                                        p
+                                      }
+                                  if b1
+                                  then
+                                    let i14 ←
+                                      text.header_check HashInst hash
+                                        {
+                                          share,
+                                          x := 0#u8,
+                                          n := 0#u8,
+                                          t := 0#u8,
+                                          id,
+                                          bytes := d,
+                                          k,
+                                          p
+                                        }
+                                    if i14 != c
+                                    then
+                                      ok (core.result.Result.Err
+                                        text.HeaderError.Checksum)
+                                    else
+                                      ok (core.result.Result.Ok
+                                        {
+                                          share,
+                                          x := 0#u8,
+                                          n := 0#u8,
+                                          t := 0#u8,
+                                          id,
+                                          bytes := d,
+                                          k,
+                                          p
+                                        })
+                                  else
+                                    ok (core.result.Result.Err
+                                      text.HeaderError.OutOfRange)
+            else ok (core.result.Result.Err text.HeaderError.BadField)
+      else ok (core.result.Result.Err text.HeaderError.NotHeader)
+
+/-- [keyshare_core::text::line_check]:
+    Source: 'core/src/text.rs', lines 578:0-595:1
+    Visibility: public -/
+def text.line_check
+  {H : Type _} (HashInst : text.Hash H) (hash : H) (h : text.Header)
+  (index : Std.Usize) (line : Slice Std.U8) :
+  Result Std.U32
+  := do
+  let s ←
+    lift (Array.to_slice
+      (Array.make 17#usize [
+        107#u8, 101#u8, 121#u8, 115#u8, 104#u8, 97#u8, 114#u8, 101#u8, 32#u8,
+        118#u8, 50#u8, 32#u8, 108#u8, 105#u8, 110#u8, 101#u8, 0#u8
+        ]))
+  let msg ← text.from_bytes s
+  let s1 := alloc.vec.Vec.deref h.id
+  let msg1 ← text.append msg s1
+  let msg2 ←
+    if h.share
+    then
+      do
+      let msg3 ← alloc.vec.Vec.push msg1 83#u8
+      alloc.vec.Vec.push msg3 h.x
+    else
+      do
+      let msg3 ← alloc.vec.Vec.push msg1 67#u8
+      alloc.vec.Vec.push msg3 0#u8
+  let i ← lift (UScalar.cast .U32 index)
+  let i1 ← i >>> 24#i32
+  let i2 ← lift (UScalar.cast .U8 i1)
+  let msg3 ← alloc.vec.Vec.push msg2 i2
+  let i3 ← i >>> 16#i32
+  let i4 ← lift (UScalar.cast .U8 i3)
+  let msg4 ← alloc.vec.Vec.push msg3 i4
+  let i5 ← i >>> 8#i32
+  let i6 ← lift (UScalar.cast .U8 i5)
+  let msg5 ← alloc.vec.Vec.push msg4 i6
+  let i7 ← lift (UScalar.cast .U8 i)
+  let msg6 ← alloc.vec.Vec.push msg5 i7
+  let msg7 ← text.append msg6 line
+  let s2 := alloc.vec.Vec.deref msg7
+  text.check20 HashInst hash s2
+
+/-- [keyshare_core::text::render_line]: loop 0:
+    Source: 'core/src/text.rs', lines 603:4-606:5
+    Visibility: public -/
+@[rust_loop]
+def text.render_line_loop0
+  (width : Std.Usize) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if i < width
+  then
+    let out1 ← alloc.vec.Vec.push out 32#u8
+    let i1 ← i + 1#usize
+    text.render_line_loop0 width out1 i1
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::text::render_line]: loop 1:
+    Source: 'core/src/text.rs', lines 611:4-617:5
+    Visibility: public -/
+@[rust_loop]
+def text.render_line_loop1
+  (out : alloc.vec.Vec Std.U8) (chars : alloc.vec.Vec Std.U8) (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i := alloc.vec.Vec.len chars
+  if j < i
+  then
+    let i1 ← j % 4#usize
+    let out1 ← if i1 = 0#usize
+                 then alloc.vec.Vec.push out 32#u8
+                 else ok out
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) chars
+        j
+    let out2 ← alloc.vec.Vec.push out1 i2
+    let j1 ← j + 1#usize
+    text.render_line_loop1 out2 chars j1
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::text::render_line]:
+    Source: 'core/src/text.rs', lines 598:0-622:1
+    Visibility: public -/
+def text.render_line
+  {H : Type _} (HashInst : text.Hash H) (hash : H) (h : text.Header)
+  (index : Std.Usize) (line : Slice Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i ← fec.total_lines h.bytes h.k h.p
+  let v ← text.decimal i
+  let width := alloc.vec.Vec.len v
+  let i1 ← index + 1#usize
+  let num ← text.decimal i1
+  let i2 := alloc.vec.Vec.len num
+  let out ← text.render_line_loop0 width (alloc.vec.Vec.new Std.U8) i2
+  let s := alloc.vec.Vec.deref num
+  let out1 ← text.append out s
+  let out2 ← alloc.vec.Vec.push out1 32#u8
+  let chars ← text.b32_encode line
+  let out3 ← text.render_line_loop1 out2 chars 0#usize
+  let out4 ← alloc.vec.Vec.push out3 32#u8
+  let out5 ← alloc.vec.Vec.push out4 32#u8
+  let i3 ← text.line_check HashInst hash h index line
+  let v1 ← text.encode20 i3
+  let s1 := alloc.vec.Vec.deref v1
+  text.append out5 s1
+
+/-- [keyshare_core::text::parse_line]: loop 0:
+    Source: 'core/src/text.rs', lines 647:8-649:9
+    Visibility: public -/
+@[rust_loop]
+def text.parse_line_loop0
+  (ws : alloc.vec.Vec Std.U8) (e : Std.Usize) : Result Std.Usize := do
+  if e > 0#usize
+  then
+    let i ← e - 1#usize
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) ws i
+    if i1 = 58#u8
+    then text.parse_line_loop0 ws i
+    else
+      let i2 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) ws i
+      if i2 = 46#u8
+      then text.parse_line_loop0 ws i
+      else ok e
+  else ok e
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_line]: loop 1:
+    Source: 'core/src/text.rs', lines 653:12-658:13
+    Visibility: public -/
+@[rust_loop]
+def text.parse_line_loop1
+  (ws : alloc.vec.Vec Std.U8) (e : Std.Usize) (digits : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  if i < e
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) ws i
+    let digits1 ←
+      if i1 < 48#u8
+      then ok false
+      else if i1 > 57#u8
+           then ok false
+           else ok digits
+    let i2 ← i + 1#usize
+    text.parse_line_loop1 ws e digits1 i2
+  else ok digits
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_line]: loop 2:
+    Source: 'core/src/text.rs', lines 662:16-665:17
+    Visibility: public -/
+@[rust_loop]
+def text.parse_line_loop2
+  (ws : alloc.vec.Vec Std.U8) (e : Std.Usize) (d : alloc.vec.Vec Std.U8)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if i < e
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) ws i
+    let d1 ← alloc.vec.Vec.push d i1
+    let i2 ← i + 1#usize
+    text.parse_line_loop2 ws e d1 i2
+  else ok d
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_line]: loop 3:
+    Source: 'core/src/text.rs', lines 673:4-678:5
+    Visibility: public -/
+@[rust_loop]
+def text.parse_line_loop3
+  (ws : alloc.vec.Vec Std.U8) (chars : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := alloc.vec.Vec.len ws
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) ws i
+    let chars1 ←
+      if i2 != 45#u8
+      then alloc.vec.Vec.push chars i2
+      else ok chars
+    let i3 ← i + 1#usize
+    text.parse_line_loop3 ws chars1 i3
+  else ok chars
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_line]: loop 4:
+    Source: 'core/src/text.rs', lines 685:4-692:5
+    Visibility: public -/
+@[rust_loop]
+def text.parse_line_loop4
+  (chars : alloc.vec.Vec Std.U8) (body : alloc.vec.Vec Std.U8)
+  (tail : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U8))
+  := do
+  if i < 36#usize
+  then
+    let (body1, tail1) ←
+      if i < 32#usize
+      then
+        do
+        let i1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            chars i
+        let body2 ← alloc.vec.Vec.push body i1
+        ok (body2, tail)
+      else
+        do
+        let i1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            chars i
+        let tail2 ← alloc.vec.Vec.push tail i1
+        ok (body, tail2)
+    let i1 ← i + 1#usize
+    text.parse_line_loop4 chars body1 tail1 i1
+  else ok (body, tail)
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_line]: loop 5:
+    Source: 'core/src/text.rs', lines 673:4-678:5
+    Visibility: public -/
+@[rust_loop]
+def text.parse_line_loop5
+  (ws : alloc.vec.Vec Std.U8) (chars : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := alloc.vec.Vec.len ws
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) ws i
+    let chars1 ←
+      if i2 != 45#u8
+      then alloc.vec.Vec.push chars i2
+      else ok chars
+    let i3 ← i + 1#usize
+    text.parse_line_loop5 ws chars1 i3
+  else ok chars
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_line]: loop 6:
+    Source: 'core/src/text.rs', lines 685:4-692:5
+    Visibility: public -/
+@[rust_loop]
+def text.parse_line_loop6
+  (chars : alloc.vec.Vec Std.U8) (body : alloc.vec.Vec Std.U8)
+  (tail : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U8))
+  := do
+  if i < 36#usize
+  then
+    let (body1, tail1) ←
+      if i < 32#usize
+      then
+        do
+        let i1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            chars i
+        let body2 ← alloc.vec.Vec.push body i1
+        ok (body2, tail)
+      else
+        do
+        let i1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            chars i
+        let tail2 ← alloc.vec.Vec.push tail i1
+        ok (body, tail2)
+    let i1 ← i + 1#usize
+    text.parse_line_loop6 chars body1 tail1 i1
+  else ok (body, tail)
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_line]: loop 7:
+    Source: 'core/src/text.rs', lines 673:4-678:5
+    Visibility: public -/
+@[rust_loop]
+def text.parse_line_loop7
+  (ws : alloc.vec.Vec Std.U8) (chars : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := alloc.vec.Vec.len ws
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) ws i
+    let chars1 ←
+      if i2 != 45#u8
+      then alloc.vec.Vec.push chars i2
+      else ok chars
+    let i3 ← i + 1#usize
+    text.parse_line_loop7 ws chars1 i3
+  else ok chars
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_line]: loop 8:
+    Source: 'core/src/text.rs', lines 685:4-692:5
+    Visibility: public -/
+@[rust_loop]
+def text.parse_line_loop8
+  (chars : alloc.vec.Vec Std.U8) (body : alloc.vec.Vec Std.U8)
+  (tail : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U8))
+  := do
+  if i < 36#usize
+  then
+    let (body1, tail1) ←
+      if i < 32#usize
+      then
+        do
+        let i1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            chars i
+        let body2 ← alloc.vec.Vec.push body i1
+        ok (body2, tail)
+      else
+        do
+        let i1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            chars i
+        let tail2 ← alloc.vec.Vec.push tail i1
+        ok (body, tail2)
+    let i1 ← i + 1#usize
+    text.parse_line_loop8 chars body1 tail1 i1
+  else ok (body, tail)
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_line]: loop 9:
+    Source: 'core/src/text.rs', lines 673:4-678:5
+    Visibility: public -/
+@[rust_loop]
+def text.parse_line_loop9
+  (ws : alloc.vec.Vec Std.U8) (chars : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := alloc.vec.Vec.len ws
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) ws i
+    let chars1 ←
+      if i2 != 45#u8
+      then alloc.vec.Vec.push chars i2
+      else ok chars
+    let i3 ← i + 1#usize
+    text.parse_line_loop9 ws chars1 i3
+  else ok chars
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_line]: loop 10:
+    Source: 'core/src/text.rs', lines 685:4-692:5
+    Visibility: public -/
+@[rust_loop]
+def text.parse_line_loop10
+  (chars : alloc.vec.Vec Std.U8) (body : alloc.vec.Vec Std.U8)
+  (tail : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U8))
+  := do
+  if i < 36#usize
+  then
+    let (body1, tail1) ←
+      if i < 32#usize
+      then
+        do
+        let i1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            chars i
+        let body2 ← alloc.vec.Vec.push body i1
+        ok (body2, tail)
+      else
+        do
+        let i1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            chars i
+        let tail2 ← alloc.vec.Vec.push tail i1
+        ok (body, tail2)
+    let i1 ← i + 1#usize
+    text.parse_line_loop10 chars body1 tail1 i1
+  else ok (body, tail)
+partial_fixpoint
+
+/-- [keyshare_core::text::parse_line]:
+    Source: 'core/src/text.rs', lines 638:0-706:1
+    Visibility: public -/
+def text.parse_line
+  (input : Slice Std.U8) : Result (Option text.ParsedLine) := do
+  let (ws, lens) ← text.words input
+  let b ← alloc.vec.Vec.is_empty lens
+  if b
+  then ok none
+  else
+    let i := alloc.vec.Vec.len lens
+    if i > 1#usize
+    then
+      let e ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+          lens 0#usize
+      let e1 ← text.parse_line_loop0 ws e
+      if e1 > 0#usize
+      then
+        let digits ← text.parse_line_loop1 ws e1 true 0#usize
+        if digits
+        then
+          let d ←
+            text.parse_line_loop2 ws e1 (alloc.vec.Vec.new Std.U8) 0#usize
+          let s := alloc.vec.Vec.deref d
+          let number ← text.parse_decimal s
+          let skip ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              Std.Usize) lens 0#usize
+          let chars ←
+            text.parse_line_loop3 ws (alloc.vec.Vec.new Std.U8) skip
+          let i1 := alloc.vec.Vec.len chars
+          if i1 != 36#usize
+          then ok none
+          else
+            let (body, tail) ←
+              text.parse_line_loop4 chars (alloc.vec.Vec.new Std.U8)
+                (alloc.vec.Vec.new Std.U8) 0#usize
+            let s1 := alloc.vec.Vec.deref body
+            let o ← text.b32_decode s1
+            match o with
+            | none => ok none
+            | some l =>
+              let s2 := alloc.vec.Vec.deref tail
+              let o1 ← text.decode20 s2
+              match o1 with
+              | none => ok none
+              | some c => ok (some { number, line := l, check := c })
+        else
+          let chars ←
+            text.parse_line_loop5 ws (alloc.vec.Vec.new Std.U8) 0#usize
+          let i1 := alloc.vec.Vec.len chars
+          if i1 != 36#usize
+          then ok none
+          else
+            let (body, tail) ←
+              text.parse_line_loop6 chars (alloc.vec.Vec.new Std.U8)
+                (alloc.vec.Vec.new Std.U8) 0#usize
+            let s := alloc.vec.Vec.deref body
+            let o ← text.b32_decode s
+            match o with
+            | none => ok none
+            | some l =>
+              let s1 := alloc.vec.Vec.deref tail
+              let o1 ← text.decode20 s1
+              match o1 with
+              | none => ok none
+              | some c => ok (some { number := none, line := l, check := c })
+      else
+        let chars ←
+          text.parse_line_loop7 ws (alloc.vec.Vec.new Std.U8) 0#usize
+        let i1 := alloc.vec.Vec.len chars
+        if i1 != 36#usize
+        then ok none
+        else
+          let (body, tail) ←
+            text.parse_line_loop8 chars (alloc.vec.Vec.new Std.U8)
+              (alloc.vec.Vec.new Std.U8) 0#usize
+          let s := alloc.vec.Vec.deref body
+          let o ← text.b32_decode s
+          match o with
+          | none => ok none
+          | some l =>
+            let s1 := alloc.vec.Vec.deref tail
+            let o1 ← text.decode20 s1
+            match o1 with
+            | none => ok none
+            | some c => ok (some { number := none, line := l, check := c })
+    else
+      let chars ← text.parse_line_loop9 ws (alloc.vec.Vec.new Std.U8) 0#usize
+      let i1 := alloc.vec.Vec.len chars
+      if i1 != 36#usize
+      then ok none
+      else
+        let (body, tail) ←
+          text.parse_line_loop10 chars (alloc.vec.Vec.new Std.U8)
+            (alloc.vec.Vec.new Std.U8) 0#usize
+        let s := alloc.vec.Vec.deref body
+        let o ← text.b32_decode s
+        match o with
+        | none => ok none
+        | some l =>
+          let s1 := alloc.vec.Vec.deref tail
+          let o1 ← text.decode20 s1
+          match o1 with
+          | none => ok none
+          | some c => ok (some { number := none, line := l, check := c })
+
+/-- [keyshare_core::text::collector]: loop 1:
+    Source: 'core/src/text.rs', lines 750:8-753:9
+    Visibility: public -/
+@[rust_loop]
+def text.collector_loop0_loop0
+  (lines : alloc.vec.Vec Std.U8) (c : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if c < text.LINE_BYTES
+  then
+    let lines1 ← alloc.vec.Vec.push lines 0#u8
+    let c1 ← c + 1#usize
+    text.collector_loop0_loop0 lines1 c1
+  else ok lines
+partial_fixpoint
+
+/-- [keyshare_core::text::collector]: loop 0:
+    Source: 'core/src/text.rs', lines 748:4-757:5
+    Visibility: public -/
+@[rust_loop]
+def text.collector_loop0
+  (total : Std.Usize) (lines : alloc.vec.Vec Std.U8)
+  (present : alloc.vec.Vec Bool) (unavailable : alloc.vec.Vec Bool)
+  (i : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Bool) × (alloc.vec.Vec
+    Bool))
+  := do
+  if i < total
+  then
+    let lines1 ← text.collector_loop0_loop0 lines 0#usize
+    let present1 ← alloc.vec.Vec.push present false
+    let unavailable1 ← alloc.vec.Vec.push unavailable false
+    let i1 ← i + 1#usize
+    text.collector_loop0 total lines1 present1 unavailable1 i1
+  else ok (lines, present, unavailable)
+partial_fixpoint
+
+/-- [keyshare_core::text::collector]:
+    Source: 'core/src/text.rs', lines 742:0-764:1
+    Visibility: public -/
+def text.collector (h : text.Header) : Result text.Collector := do
+  let total ← fec.total_lines h.bytes h.k h.p
+  let (lines, present, unavailable) ←
+    text.collector_loop0 total (alloc.vec.Vec.new Std.U8) (alloc.vec.Vec.new
+      Bool) (alloc.vec.Vec.new Bool) 0#usize
+  ok { header := h, lines, present, unavailable }
+
+/-- [keyshare_core::text::store]: loop 0:
+    Source: 'core/src/text.rs', lines 768:4-771:5 -/
+@[rust_loop]
+def text.store_loop
+  (c : text.Collector) (i : Std.Usize) (line : Slice Std.U8) (j : Std.Usize) :
+  Result text.Collector
+  := do
+  if j < text.LINE_BYTES
+  then
+    let i1 ← Slice.index_usize line j
+    let i2 ← i * text.LINE_BYTES
+    let i3 ← i2 + j
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8)
+        c.lines i3
+    let j1 ← j + 1#usize
+    let v := index_mut_back i1
+    text.store_loop { c with lines := v } i line j1
+  else ok c
+partial_fixpoint
+
+/-- [keyshare_core::text::store]:
+    Source: 'core/src/text.rs', lines 766:0-773:1 -/
+def text.store
+  (c : text.Collector) (i : Std.Usize) (line : Slice Std.U8) :
+  Result text.Collector
+  := do
+  let c1 ← text.store_loop c i line 0#usize
+  let (_, index_mut_back) ←
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+      c1.present i
+  let v := index_mut_back true
+  ok { c1 with present := v }
+
+/-- [keyshare_core::text::offer]:
+    Source: 'core/src/text.rs', lines 777:0-797:1
+    Visibility: public -/
+def text.offer
+  {H : Type _} (HashInst : text.Hash H) (hash : H) (c : text.Collector)
+  (index : Std.Usize) (input : Slice Std.U8) :
+  Result (text.LineResult × text.Collector)
+  := do
+  let o ← text.parse_line input
+  match o with
+  | none => ok (text.LineResult.Malformed, c)
+  | some p =>
+    let total := alloc.vec.Vec.len c.present
+    match p.number with
+    | none =>
+      if index < total
+      then
+        let s := alloc.vec.Vec.deref p.line
+        let i ← text.line_check HashInst hash c.header index s
+        if i = p.check
+        then
+          let s1 := alloc.vec.Vec.deref p.line
+          let c1 ← text.store c index s1
+          ok (text.LineResult.Accepted index, c1)
+        else ok (text.LineResult.ChecksumMismatch, c)
+      else ok (text.LineResult.ChecksumMismatch, c)
+    | some n =>
+      if n >= 1#usize
+      then
+        if n <= total
+        then
+          let i ← n - 1#usize
+          if i != index
+          then
+            let s := alloc.vec.Vec.deref p.line
+            let i1 ← text.line_check HashInst hash c.header i s
+            if i1 = p.check
+            then
+              let s1 := alloc.vec.Vec.deref p.line
+              let c1 ← text.store c i s1
+              ok (text.LineResult.Accepted i, c1)
+            else
+              if index < total
+              then
+                let s1 := alloc.vec.Vec.deref p.line
+                let i2 ← text.line_check HashInst hash c.header index s1
+                if i2 = p.check
+                then
+                  let s2 := alloc.vec.Vec.deref p.line
+                  let c1 ← text.store c index s2
+                  ok (text.LineResult.Accepted index, c1)
+                else ok (text.LineResult.ChecksumMismatch, c)
+              else ok (text.LineResult.ChecksumMismatch, c)
+          else
+            if index < total
+            then
+              let s := alloc.vec.Vec.deref p.line
+              let i1 ← text.line_check HashInst hash c.header index s
+              if i1 = p.check
+              then
+                let s1 := alloc.vec.Vec.deref p.line
+                let c1 ← text.store c index s1
+                ok (text.LineResult.Accepted index, c1)
+              else ok (text.LineResult.ChecksumMismatch, c)
+            else ok (text.LineResult.ChecksumMismatch, c)
+        else
+          if index < total
+          then
+            let s := alloc.vec.Vec.deref p.line
+            let i ← text.line_check HashInst hash c.header index s
+            if i = p.check
+            then
+              let s1 := alloc.vec.Vec.deref p.line
+              let c1 ← text.store c index s1
+              ok (text.LineResult.Accepted index, c1)
+            else ok (text.LineResult.ChecksumMismatch, c)
+          else ok (text.LineResult.ChecksumMismatch, c)
+      else
+        if index < total
+        then
+          let s := alloc.vec.Vec.deref p.line
+          let i ← text.line_check HashInst hash c.header index s
+          if i = p.check
+          then
+            let s1 := alloc.vec.Vec.deref p.line
+            let c1 ← text.store c index s1
+            ok (text.LineResult.Accepted index, c1)
+          else ok (text.LineResult.ChecksumMismatch, c)
+        else ok (text.LineResult.ChecksumMismatch, c)
+
+/-- [keyshare_core::text::skip]:
+    Source: 'core/src/text.rs', lines 800:0-804:1
+    Visibility: public -/
+def text.skip
+  (c : text.Collector) (index : Std.Usize) : Result text.Collector := do
+  let i := alloc.vec.Vec.len c.unavailable
+  if index < i
+  then
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+        c.unavailable index
+    let v := index_mut_back true
+    ok { c with unavailable := v }
+  else ok c
+
+/-- [keyshare_core::text::next]: loop 1:
+    Source: 'core/src/text.rs', lines 818:8-825:9
+    Visibility: public -/
+@[rust_loop]
+def text.next_loop0_loop0
+  (v : alloc.vec.Vec Bool) (kb : Std.Usize) (start : Std.Usize)
+  (len : Std.Usize) (good : Std.Usize) (all_data : Bool) (q : Std.Usize) :
+  Result (Std.Usize × Bool)
+  := do
+  if q < len
+  then
+    let i ← start + q
+    let b ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) v i
+    let (good1, all_data1) ←
+      if b
+      then do
+           let good2 ← good + 1#usize
+           ok (good2, all_data)
+      else do
+           let b1 ← if q < kb
+                      then ok false
+                      else ok all_data
+           ok (good, b1)
+    let q1 ← q + 1#usize
+    text.next_loop0_loop0 v kb start len good1 all_data1 q1
+  else ok (good, all_data)
+partial_fixpoint
+
+/-- [keyshare_core::text::next]: loop 2:
+    Source: 'core/src/text.rs', lines 828:12-838:13
+    Visibility: public -/
+@[rust_loop]
+def text.next_loop0_loop1
+  (v : alloc.vec.Vec Bool) (v1 : alloc.vec.Vec Bool) (b : Std.Usize)
+  (kb : Std.Usize) (start : Std.Usize) (len : Std.Usize) (good : Std.Usize)
+  (q : Std.Usize) :
+  Result text.Next
+  := do
+  if q < len
+  then
+    let i ← start + q
+    let b1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) v i
+    if b1
+    then
+      let q1 ← q + 1#usize
+      text.next_loop0_loop1 v v1 b kb start len good q1
+    else
+      let b2 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) v1 i
+      if b2
+      then
+        let q1 ← q + 1#usize
+        text.next_loop0_loop1 v v1 b kb start len good q1
+      else ok (text.Next.Line i)
+  else ok (text.Next.Impossible b good kb)
+partial_fixpoint
+
+/-- [keyshare_core::text::next]: loop 0:
+    Source: 'core/src/text.rs', lines 811:4-843:1
+    Visibility: public -/
+@[rust_loop]
+def text.next_loop0
+  (v : alloc.vec.Vec Bool) (v1 : alloc.vec.Vec Bool) (i : Std.Usize)
+  (i1 : Std.Usize) (i2 : Std.Usize) (nb : Std.Usize) (b : Std.Usize) :
+  Result text.Next
+  := do
+  if b < nb
+  then
+    let kb ← fec.block_data i i1 b
+    let i3 ← i1 + i2
+    let start ← b * i3
+    let len ← kb + i2
+    let (good, all_data) ←
+      text.next_loop0_loop0 v kb start len 0#usize true 0#usize
+    if all_data
+    then let b1 ← b + 1#usize
+         text.next_loop0 v v1 i i1 i2 nb b1
+    else
+      if good < kb
+      then text.next_loop0_loop1 v v1 b kb start len good 0#usize
+      else let b1 ← b + 1#usize
+           text.next_loop0 v v1 i i1 i2 nb b1
+  else ok text.Next.Done
+partial_fixpoint
+
+/-- [keyshare_core::text::next]:
+    Source: 'core/src/text.rs', lines 807:0-843:1
+    Visibility: public -/
+def text.next (c : text.Collector) : Result text.Next := do
+  let nb ← fec.blocks c.header.bytes c.header.k
+  text.next_loop0 c.present c.unavailable c.header.bytes c.header.k c.header.p
+    nb 0#usize
+
+/-- [keyshare_core::text::finish]:
+    Source: 'core/src/text.rs', lines 846:0-848:1
+    Visibility: public -/
+def text.finish
+  (c : text.Collector) :
+  Result (core.result.Result fec.Decoded fec.Error)
+  := do
+  let s := alloc.vec.Vec.deref c.lines
+  let s1 := alloc.vec.Vec.deref c.present
+  fec.decode s s1 c.header.bytes c.header.k c.header.p
+
+/-- [keyshare_core::text::encode]: loop 1:
+    Source: 'core/src/text.rs', lines 876:8-879:9
+    Visibility: public -/
+@[rust_loop]
+def text.encode_loop0_loop0
+  (lines : alloc.vec.Vec Std.U8) (i : Std.Usize) (line : alloc.vec.Vec Std.U8)
+  (c : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if c < text.LINE_BYTES
+  then
+    let i1 ← i * text.LINE_BYTES
+    let i2 ← i1 + c
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) lines
+        i2
+    let line1 ← alloc.vec.Vec.push line i3
+    let c1 ← c + 1#usize
+    text.encode_loop0_loop0 lines i line1 c1
+  else ok line
+partial_fixpoint
+
+/-- [keyshare_core::text::encode]: loop 0:
+    Source: 'core/src/text.rs', lines 870:4-884:5
+    Visibility: public -/
+@[rust_loop]
+def text.encode_loop0
+  {H : Type _} (HashInst : text.Hash H) (hash : H) (b : Bool) (i : Std.U8)
+  (i1 : Std.U8) (i2 : Std.U8) (v : alloc.vec.Vec Std.U8) (i3 : Std.Usize)
+  (i4 : Std.Usize) (i5 : Std.Usize) (lines : alloc.vec.Vec Std.U8)
+  (bytes : alloc.vec.Vec Std.U8) (lens : alloc.vec.Vec Std.Usize)
+  (total : Std.Usize) (per : Std.Usize) (i6 : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.Usize))
+  := do
+  if i6 < total
+  then
+    let lens1 ←
+      if i6 > 0#usize
+      then
+        do
+        let i7 ← i6 % per
+        if i7 = 0#usize
+        then alloc.vec.Vec.push lens 0#usize
+        else ok lens
+      else ok lens
+    let line ←
+      text.encode_loop0_loop0 lines i6 (alloc.vec.Vec.new Std.U8) 0#usize
+    let s := alloc.vec.Vec.deref line
+    let r ←
+      text.render_line HashInst hash
+        {
+          share := b,
+          x := i,
+          n := i1,
+          t := i2,
+          id := v,
+          bytes := i3,
+          k := i4,
+          p := i5
+        } i6 s
+    let s1 := alloc.vec.Vec.deref r
+    let bytes1 ← text.append bytes s1
+    let i7 := alloc.vec.Vec.len r
+    let lens2 ← alloc.vec.Vec.push lens1 i7
+    let i8 ← i6 + 1#usize
+    text.encode_loop0 HashInst hash b i i1 i2 v i3 i4 i5 lines bytes1 lens2
+      total per i8
+  else ok (bytes, lens)
+partial_fixpoint
+
+/-- [keyshare_core::text::encode]:
+    Source: 'core/src/text.rs', lines 854:0-888:1
+    Visibility: public -/
+def text.encode
+  {H : Type _} (HashInst : text.Hash H) (hash : H) (h : text.Header)
+  (payload : Slice Std.U8) :
+  Result (Option ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.Usize)))
+  := do
+  let b ← text.header_valid h
+  if b
+  then
+    let i := Slice.len payload
+    if i != h.bytes
+    then ok none
+    else
+      let o ← fec.encode payload h.k h.p
+      match o with
+      | none => ok none
+      | some l =>
+        let hl ← text.render_header HashInst hash h
+        let s := alloc.vec.Vec.deref hl
+        let bytes ← text.append (alloc.vec.Vec.new Std.U8) s
+        let i1 := alloc.vec.Vec.len hl
+        let lens ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.Usize) i1
+        let total ← fec.total_lines h.bytes h.k h.p
+        let per ← h.k + h.p
+        let (bytes1, lens1) ←
+          text.encode_loop0 HashInst hash h.share h.x h.n h.t h.id h.bytes 
+            h.k h.p l bytes lens total per 0#usize
+        let s1 := alloc.vec.Vec.deref hl
+        let bytes2 ← text.append bytes1 s1
+        let i2 := alloc.vec.Vec.len hl
+        let lens2 ← alloc.vec.Vec.push lens1 i2
+        ok (some (bytes2, lens2))
+  else ok none
+
+/-- [keyshare_core::text::is_header_line]: loop 0:
+    Source: 'core/src/text.rs', lines 907:4-914:1
+    Visibility: public -/
+@[rust_loop]
+def text.is_header_line_loop
+  (line : Slice Std.U8) (m : Array Std.U8 10#usize) (i : Std.Usize) :
+  Result Bool
+  := do
+  let s ← lift (Array.to_slice m)
+  let i1 := Slice.len s
+  if i < i1
+  then
+    let i2 ← Slice.index_usize line i
+    let i3 ← text.upper i2
+    let i4 ← Array.index_usize m i
+    if i3 != i4
+    then ok false
+    else let i5 ← i + 1#usize
+         text.is_header_line_loop line m i5
+  else ok true
+partial_fixpoint
+
+/-- [keyshare_core::text::is_header_line]:
+    Source: 'core/src/text.rs', lines 901:0-914:1
+    Visibility: public -/
+def text.is_header_line (line : Slice Std.U8) : Result Bool := do
+  let i := Slice.len line
+  let s ←
+    lift (Array.to_slice
+      (Array.make 10#usize [
+        75#u8, 69#u8, 89#u8, 83#u8, 72#u8, 65#u8, 82#u8, 69#u8, 45#u8, 50#u8
+        ]))
+  let i1 := Slice.len s
+  if i < i1
+  then ok false
+  else
+    text.is_header_line_loop line
+      (Array.make 10#usize [
+        75#u8, 69#u8, 89#u8, 83#u8, 72#u8, 65#u8, 82#u8, 69#u8, 45#u8, 50#u8
+        ]) 0#usize
+
+/-- [keyshare_core::text::get_line]: loop 0:
+    Source: 'core/src/text.rs', lines 928:4-931:5 -/
+@[rust_loop]
+def text.get_line_loop
+  (bytes : Slice Std.U8) (start : Std.Usize) (len : Std.Usize)
+  (v : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if i < len
+  then
+    let i1 ← start + i
+    let i2 ← Slice.index_usize bytes i1
+    let v1 ← alloc.vec.Vec.push v i2
+    let i3 ← i + 1#usize
+    text.get_line_loop bytes start len v1 i3
+  else ok v
+partial_fixpoint
+
+/-- [keyshare_core::text::get_line]:
+    Source: 'core/src/text.rs', lines 925:0-933:1 -/
+@[reducible]
+def text.get_line
+  (bytes : Slice Std.U8) (start : Std.Usize) (len : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  text.get_line_loop bytes start len (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::text::offer_all]: loop 0:
+    Source: 'core/src/text.rs', lines 1021:4-1029:5
+    Visibility: public -/
+@[rust_loop]
+def text.offer_all_loop
+  {H : Type _} (HashInst : text.Hash H) (hash : H) (c : text.Collector)
+  (bytes : Slice Std.U8) (lens : Slice Std.Usize) (pos : Std.Usize)
+  (start : Std.Usize) (j : Std.Usize) :
+  Result text.Collector
+  := do
+  let i := Slice.len lens
+  if j < i
+  then
+    let i1 ← Slice.index_usize lens j
+    let line ← text.get_line bytes start i1
+    let (c1, pos1) ←
+      if i1 = 0#usize
+      then ok (c, pos)
+      else
+        do
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            line 0#usize
+        if i2 = 35#u8
+        then ok (c, pos)
+        else
+          let s := alloc.vec.Vec.deref line
+          let b ← text.is_header_line s
+          if b
+          then ok (c, pos)
+          else
+            let s1 := alloc.vec.Vec.deref line
+            let (_, c2) ← text.offer HashInst hash c pos s1
+            let pos2 ← pos + 1#usize
+            ok (c2, pos2)
+    let start1 ← start + i1
+    let j1 ← j + 1#usize
+    text.offer_all_loop HashInst hash c1 bytes lens pos1 start1 j1
+  else ok c
+partial_fixpoint
+
+/-- [keyshare_core::text::offer_all]:
+    Source: 'core/src/text.rs', lines 1017:0-1030:1
+    Visibility: public -/
+@[reducible]
+def text.offer_all
+  {H : Type _} (HashInst : text.Hash H) (hash : H) (c : text.Collector)
+  (bytes : Slice Std.U8) (lens : Slice Std.Usize) :
+  Result text.Collector
+  := do
+  text.offer_all_loop HashInst hash c bytes lens 0#usize 0#usize 0#usize
+
+/-- [keyshare_core::text::found_one]:
+    Source: 'core/src/text.rs', lines 963:0-986:1 -/
+def text.found_one
+  (f : text.Found) (r : core.result.Result text.Header text.HeaderError) :
+  Result text.Found
+  := do
+  match r with
+  | core.result.Result.Ok h =>
+    match f.header with
+    | none => ok { f with header := (some h) }
+    | some h0 =>
+      if f.disagree
+      then ok f
+      else let b ← text.header_eq h0 h
+           ok { f with disagree := (¬ b) }
+  | core.result.Result.Err e => ok { f with last_err := (some e) }
+
+/-- [keyshare_core::text::find_header]: loop 0:
+    Source: 'core/src/text.rs', lines 998:4-1005:5
+    Visibility: public -/
+@[rust_loop]
+def text.find_header_loop
+  {H : Type _} (HashInst : text.Hash H) (hash : H) (bytes : Slice Std.U8)
+  (lens : Slice Std.Usize) (f : text.Found) (start : Std.Usize) (j : Std.Usize)
+  :
+  Result text.Found
+  := do
+  let i := Slice.len lens
+  if j < i
+  then
+    let i1 ← Slice.index_usize lens j
+    let line ← text.get_line bytes start i1
+    let s := alloc.vec.Vec.deref line
+    let b ← text.is_header_line s
+    let f1 ←
+      if b
+      then
+        do
+        let s1 := alloc.vec.Vec.deref line
+        let r ← text.parse_header HashInst hash s1
+        text.found_one f r
+      else ok f
+    let start1 ← start + i1
+    let j1 ← j + 1#usize
+    text.find_header_loop HashInst hash bytes lens f1 start1 j1
+  else ok f
+partial_fixpoint
+
+/-- [keyshare_core::text::find_header]:
+    Source: 'core/src/text.rs', lines 990:0-1013:1
+    Visibility: public -/
+def text.find_header
+  {H : Type _} (HashInst : text.Hash H) (hash : H) (bytes : Slice Std.U8)
+  (lens : Slice Std.Usize) :
+  Result (core.result.Result text.Header text.Error)
+  := do
+  let f ←
+    text.find_header_loop HashInst hash bytes lens
+      { header := none, last_err := none, disagree := false } 0#usize 0#usize
+  if f.disagree
+  then ok (core.result.Result.Err text.Error.HeadersDisagree)
+  else
+    match f.header with
+    | none => ok (core.result.Result.Err (text.Error.NoHeader f.last_err))
+    | some h => ok (core.result.Result.Ok h)
+
+/-- [keyshare_core::text::decode]:
+    Source: 'core/src/text.rs', lines 939:0-953:1
+    Visibility: public -/
+def text.decode
+  {H : Type _} (HashInst : text.Hash H) (hash : H) (bytes : Slice Std.U8)
+  (lens : Slice Std.Usize) :
+  Result (core.result.Result text.Decoded text.Error)
+  := do
+  let r ← text.find_header HashInst hash bytes lens
+  match r with
+  | core.result.Result.Ok h =>
+    let c ← text.collector h
+    let c1 ← text.offer_all HashInst hash c bytes lens
+    let r1 ← text.finish c1
+    match r1 with
+    | core.result.Result.Ok d =>
+      ok (core.result.Result.Ok { header := c1.header, fec := d })
+    | core.result.Result.Err e =>
+      ok (core.result.Result.Err (text.Error.Fec e))
+  | core.result.Result.Err e => ok (core.result.Result.Err e)
+
 end keyshare_core

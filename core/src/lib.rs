@@ -8,6 +8,7 @@
 //! * [`shamir`] and [`xor`]: the arithmetic of the two sharing schemes.
 //! * [`container`]: the encrypted container, over AES-256 and HMAC-SHA512.
 //! * [`fec`]: the Reed–Solomon block code of the printed format.
+//! * [`text`]: the printed text format (header, numbered lines, base32).
 //! * [`sharing`]: splitting a secret into shares and combining them, in the
 //!   share layout keyshare stores.
 //!
@@ -28,7 +29,9 @@
     clippy::single_match,
     clippy::manual_unwrap_or,
     clippy::manual_is_multiple_of,
-    clippy::vec_init_then_push
+    clippy::vec_init_then_push,
+    clippy::manual_range_contains,
+    clippy::match_single_binding
 )]
 
 extern crate alloc;
@@ -39,4 +42,5 @@ pub mod gf;
 pub mod poly;
 pub mod shamir;
 pub mod sharing;
+pub mod text;
 pub mod xor;
