@@ -6,6 +6,7 @@
 //! * [`poly`]: polynomial evaluation, Lagrange interpolation and
 //!   Berlekamp–Welch decoding over GF(2^8).
 //! * [`shamir`] and [`xor`]: the arithmetic of the two sharing schemes.
+//! * [`fec`]: the Reed–Solomon block code of the printed format.
 //! * [`sharing`]: splitting a secret into shares and combining them, in the
 //!   share layout keyshare stores.
 //!
@@ -24,11 +25,13 @@
     clippy::question_mark,
     clippy::collapsible_match,
     clippy::single_match,
-    clippy::manual_unwrap_or
+    clippy::manual_unwrap_or,
+    clippy::manual_is_multiple_of
 )]
 
 extern crate alloc;
 
+pub mod fec;
 pub mod gf;
 pub mod poly;
 pub mod shamir;

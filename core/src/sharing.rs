@@ -281,7 +281,7 @@ fn points(bytes: &[u8], n: usize, len: usize) -> Result<Vec<u8>, Error> {
 }
 
 /// The first `t` entries of `xs`.
-fn prefix(xs: &[u8], t: usize) -> Vec<u8> {
+pub(crate) fn prefix(xs: &[u8], t: usize) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     let mut j = 0;
     while j < t {
@@ -293,7 +293,7 @@ fn prefix(xs: &[u8], t: usize) -> Vec<u8> {
 
 /// Whether every share after the first `t` lies on the polynomials through
 /// the first `t`. `ys` holds the share data as in [`gather`].
-fn consistent(xs: &[u8], ys: &[u8], t: usize, width: usize) -> bool {
+pub(crate) fn consistent(xs: &[u8], ys: &[u8], t: usize, width: usize) -> bool {
     let base = prefix(xs, t);
     let mut diff: u8 = 0;
     let mut j = t;

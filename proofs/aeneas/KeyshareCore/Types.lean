@@ -20,6 +20,22 @@ set_option maxRecDepth 2048
 
 namespace keyshare_core
 
+/-- [keyshare_core::fec::Error]
+    Source: 'core/src/fec.rs', lines 28:0-37:1
+    Visibility: public -/
+@[discriminant isize]
+inductive fec.Error where
+| BadLayout : fec.Error
+| TooFewLines : Std.Usize → Std.Usize → Std.Usize → fec.Error
+| TooManyErrors : Std.Usize → fec.Error
+
+/-- [keyshare_core::fec::Decoded]
+    Source: 'core/src/fec.rs', lines 40:0-45:1
+    Visibility: public -/
+structure fec.Decoded where
+  payload : alloc.vec.Vec Std.U8
+  corrected : alloc.vec.Vec Std.Usize
+
 /-- [keyshare_core::sharing::Error]
     Source: 'core/src/sharing.rs', lines 29:0-59:1
     Visibility: public -/

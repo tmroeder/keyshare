@@ -21,6 +21,182 @@ set_option maxRecDepth 2048
 
 namespace keyshare_core
 
+/-- [keyshare_core::fec::LINE_BYTES]
+    Source: 'core/src/fec.rs', lines 23:0-23:33
+    Visibility: public -/
+@[global_simps, irreducible] def fec.LINE_BYTES : Std.Usize := 20#usize
+
+/-- [keyshare_core::fec::MAX_BLOCK_LINES]
+    Source: 'core/src/fec.rs', lines 25:0-25:39
+    Visibility: public -/
+@[global_simps, irreducible] def fec.MAX_BLOCK_LINES : Std.Usize := 255#usize
+
+/-- [keyshare_core::fec::data_lines]:
+    Source: 'core/src/fec.rs', lines 48:0-50:1
+    Visibility: public -/
+def fec.data_lines (bytes : Std.Usize) : Result Std.Usize := do
+  let i ← bytes / fec.LINE_BYTES
+  let i1 ← bytes % fec.LINE_BYTES
+  let i2 ← if i1 = 0#usize
+             then ok 0#usize
+             else ok 1#usize
+  i + i2
+
+/-- [keyshare_core::fec::blocks]:
+    Source: 'core/src/fec.rs', lines 53:0-56:1
+    Visibility: public -/
+def fec.blocks (bytes : Std.Usize) (k : Std.Usize) : Result Std.Usize := do
+  let d ← fec.data_lines bytes
+  let i ← d / k
+  let i1 ← d % k
+  let i2 ← if i1 = 0#usize
+             then ok 0#usize
+             else ok 1#usize
+  i + i2
+
+/-- [keyshare_core::fec::total_lines]:
+    Source: 'core/src/fec.rs', lines 59:0-61:1
+    Visibility: public -/
+def fec.total_lines
+  (bytes : Std.Usize) (k : Std.Usize) (p : Std.Usize) : Result Std.Usize := do
+  let i ← fec.data_lines bytes
+  let i1 ← fec.blocks bytes k
+  let i2 ← i1 * p
+  i + i2
+
+/-- [keyshare_core::fec::block_data]:
+    Source: 'core/src/fec.rs', lines 64:0-67:1
+    Visibility: public -/
+def fec.block_data
+  (bytes : Std.Usize) (k : Std.Usize) (b : Std.Usize) : Result Std.Usize := do
+  let i ← fec.data_lines bytes
+  let i1 ← b * k
+  let rest ← i - i1
+  if rest < k
+  then ok rest
+  else ok k
+
+/-- [keyshare_core::fec::layout_ok]:
+    Source: 'core/src/fec.rs', lines 70:0-72:1
+    Visibility: public -/
+def fec.layout_ok
+  (bytes : Std.Usize) (k : Std.Usize) (p : Std.Usize) : Result Bool := do
+  if bytes > 0#usize
+  then
+    if k > 0#usize
+    then
+      if k <= fec.MAX_BLOCK_LINES
+      then let i ← fec.MAX_BLOCK_LINES - k
+           ok (p <= i)
+      else ok false
+    else ok false
+  else ok false
+
+/-- [keyshare_core::fec::block_rows]: loop 0:
+    Source: 'core/src/fec.rs', lines 79:4-86:5 -/
+@[rust_loop]
+def fec.block_rows_loop
+  (payload : Slice Std.U8) (kb : Std.Usize) (rows : alloc.vec.Vec Std.U8)
+  (start : Std.Usize) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 ← kb * fec.LINE_BYTES
+  if i < i1
+  then
+    let i2 ← start + i
+    let i3 := Slice.len payload
+    let rows1 ←
+      if i2 < i3
+      then
+        do
+        let i4 ← Slice.index_usize payload i2
+        alloc.vec.Vec.push rows i4
+      else alloc.vec.Vec.push rows 0#u8
+    let i4 ← i + 1#usize
+    fec.block_rows_loop payload kb rows1 start i4
+  else ok rows
+partial_fixpoint
+
+/-- [keyshare_core::fec::block_rows]:
+    Source: 'core/src/fec.rs', lines 75:0-88:1 -/
+def fec.block_rows
+  (payload : Slice Std.U8) (k : Std.Usize) (b : Std.Usize) (kb : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i ← b * k
+  let start ← i * fec.LINE_BYTES
+  fec.block_rows_loop payload kb (alloc.vec.Vec.new Std.U8) start 0#usize
+
+/-- [keyshare_core::fec::positions]: loop 0:
+    Source: 'core/src/fec.rs', lines 94:4-97:5 -/
+@[rust_loop]
+def fec.positions_loop
+  (n : Std.Usize) (xs : alloc.vec.Vec Std.U8) (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if j < n
+  then
+    let i ← lift (UScalar.cast .U8 j)
+    let xs1 ← alloc.vec.Vec.push xs i
+    let j1 ← j + 1#usize
+    fec.positions_loop n xs1 j1
+  else ok xs
+partial_fixpoint
+
+/-- [keyshare_core::fec::positions]:
+    Source: 'core/src/fec.rs', lines 91:0-99:1 -/
+@[reducible]
+def fec.positions (n : Std.Usize) : Result (alloc.vec.Vec Std.U8) := do
+  fec.positions_loop n (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::fec::append]: loop 0:
+    Source: 'core/src/fec.rs', lines 104:4-107:5 -/
+@[rust_loop]
+def fec.append_loop
+  (out : alloc.vec.Vec Std.U8) (v : Slice Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let i2 ← Slice.index_usize v i
+    let out1 ← alloc.vec.Vec.push out i2
+    let i3 ← i + 1#usize
+    fec.append_loop out1 v i3
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::fec::append]:
+    Source: 'core/src/fec.rs', lines 102:0-108:1 -/
+@[reducible]
+def fec.append
+  (out : alloc.vec.Vec Std.U8) (v : Slice Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  fec.append_loop out v 0#usize
+
+/-- [keyshare_core::sharing::wipe]: loop 0:
+    Source: 'core/src/sharing.rs', lines 73:4-76:5
+    Visibility: public -/
+@[rust_loop]
+def sharing.wipe_loop
+  (v : Slice Std.U8) (i : Std.Usize) : Result (Slice Std.U8) := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let s ← Slice.update v i 0#u8
+    let i2 ← i + 1#usize
+    sharing.wipe_loop s i2
+  else ok v
+partial_fixpoint
+
+/-- [keyshare_core::sharing::wipe]:
+    Source: 'core/src/sharing.rs', lines 71:0-77:1
+    Visibility: public -/
+@[reducible]
+def sharing.wipe (v : Slice Std.U8) : Result (Slice Std.U8) := do
+  sharing.wipe_loop v 0#usize
+
 /-- [keyshare_core::gf::mul]: loop 0:
     Source: 'core/src/gf.rs', lines 13:4-20:5
     Visibility: public -/
@@ -71,62 +247,6 @@ partial_fixpoint
 def gf.inv (a : Std.U8) : Result Std.U8 := do
   let sq ← gf.mul a a
   gf.inv_loop sq sq 0#i32
-
-/-- [keyshare_core::poly::eval]: loop 0:
-    Source: 'core/src/poly.rs', lines 20:4-23:5
-    Visibility: public -/
-@[rust_loop]
-def poly.eval_loop
-  (coeffs : Slice Std.U8) (x : Std.U8) (acc : Std.U8) (i : Std.Usize) :
-  Result Std.U8
-  := do
-  if i > 0#usize
-  then
-    let i1 ← i - 1#usize
-    let i2 ← gf.mul acc x
-    let i3 ← Slice.index_usize coeffs i1
-    let acc1 ← lift (i2 ^^^ i3)
-    poly.eval_loop coeffs x acc1 i1
-  else ok acc
-partial_fixpoint
-
-/-- [keyshare_core::poly::eval]:
-    Source: 'core/src/poly.rs', lines 17:0-25:1
-    Visibility: public -/
-def poly.eval (coeffs : Slice Std.U8) (x : Std.U8) : Result Std.U8 := do
-  let i := Slice.len coeffs
-  poly.eval_loop coeffs x 0#u8 i
-
-/-- [keyshare_core::poly::dot]: loop 0:
-    Source: 'core/src/poly.rs', lines 32:4-35:5
-    Visibility: public -/
-@[rust_loop]
-def poly.dot_loop
-  (a : Slice Std.U8) (b : Slice Std.U8) (n : Std.Usize) (acc : Std.U8)
-  (j : Std.Usize) :
-  Result Std.U8
-  := do
-  if j < n
-  then
-    let i ← Slice.index_usize a j
-    let i1 ← Slice.index_usize b j
-    let i2 ← gf.mul i i1
-    let acc1 ← lift (acc ^^^ i2)
-    let j1 ← j + 1#usize
-    poly.dot_loop a b n acc1 j1
-  else ok acc
-partial_fixpoint
-
-/-- [keyshare_core::poly::dot]:
-    Source: 'core/src/poly.rs', lines 28:0-37:1
-    Visibility: public -/
-def poly.dot (a : Slice Std.U8) (b : Slice Std.U8) : Result Std.U8 := do
-  let i := Slice.len a
-  let i1 := Slice.len b
-  let n ← if i < i1
-            then ok (Slice.len a)
-            else ok (Slice.len b)
-  poly.dot_loop a b n 0#u8 0#usize
 
 /-- [keyshare_core::poly::lagrange_at]: loop 1:
     Source: 'core/src/poly.rs', lines 51:8-57:9
@@ -188,291 +308,350 @@ def poly.lagrange_at
   let l ← alloc.vec.from_elem core.clone.CloneU8 0#u8 n
   poly.lagrange_at_loop0 xs x n l 0#usize
 
-/-- [keyshare_core::poly::interpolate_at]:
-    Source: 'core/src/poly.rs', lines 66:0-69:1
+/-- [keyshare_core::poly::dot]: loop 0:
+    Source: 'core/src/poly.rs', lines 32:4-35:5
     Visibility: public -/
-def poly.interpolate_at
-  (xs : Slice Std.U8) (ys : Slice Std.U8) (x : Std.U8) : Result Std.U8 := do
-  let l ← poly.lagrange_at xs x
-  let s := alloc.vec.Vec.deref l
-  poly.dot ys s
-
-/-- [keyshare_core::poly::swap_rows]: loop 0:
-    Source: 'core/src/poly.rs', lines 74:4-79:5 -/
 @[rust_loop]
-def poly.swap_rows_loop
-  (m : Slice Std.U8) (cols : Std.Usize) (a : Std.Usize) (b : Std.Usize)
-  (k : Std.Usize) :
-  Result (Slice Std.U8)
+def poly.dot_loop
+  (a : Slice Std.U8) (b : Slice Std.U8) (n : Std.Usize) (acc : Std.U8)
+  (j : Std.Usize) :
+  Result Std.U8
   := do
-  if k < cols
+  if j < n
   then
-    let i ← a * cols
-    let i1 ← i + k
-    let t ← Slice.index_usize m i1
-    let i2 ← b * cols
-    let i3 ← i2 + k
-    let i4 ← Slice.index_usize m i3
-    let i5 ← i + k
-    let m1 ← Slice.update m i5 i4
-    let i6 ← i2 + k
-    let s ← Slice.update m1 i6 t
-    let k1 ← k + 1#usize
-    poly.swap_rows_loop s cols a b k1
-  else ok m
+    let i ← Slice.index_usize a j
+    let i1 ← Slice.index_usize b j
+    let i2 ← gf.mul i i1
+    let acc1 ← lift (acc ^^^ i2)
+    let j1 ← j + 1#usize
+    poly.dot_loop a b n acc1 j1
+  else ok acc
 partial_fixpoint
 
-/-- [keyshare_core::poly::swap_rows]:
-    Source: 'core/src/poly.rs', lines 72:0-80:1 -/
-@[reducible]
-def poly.swap_rows
-  (m : Slice Std.U8) (cols : Std.Usize) (a : Std.Usize) (b : Std.Usize) :
-  Result (Slice Std.U8)
-  := do
-  poly.swap_rows_loop m cols a b 0#usize
+/-- [keyshare_core::poly::dot]:
+    Source: 'core/src/poly.rs', lines 28:0-37:1
+    Visibility: public -/
+def poly.dot (a : Slice Std.U8) (b : Slice Std.U8) : Result Std.U8 := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  let n ← if i < i1
+            then ok (Slice.len a)
+            else ok (Slice.len b)
+  poly.dot_loop a b n 0#u8 0#usize
 
-/-- [keyshare_core::poly::scale_row]: loop 0:
-    Source: 'core/src/poly.rs', lines 85:4-88:5 -/
+/-- [keyshare_core::shamir::recover_at]: loop 1:
+    Source: 'core/src/shamir.rs', lines 49:8-52:9
+    Visibility: public -/
 @[rust_loop]
-def poly.scale_row_loop
-  (m : Slice Std.U8) (cols : Std.Usize) (r : Std.Usize) (f : Std.U8)
-  (k : Std.Usize) :
-  Result (Slice Std.U8)
-  := do
-  if k < cols
-  then
-    let i ← r * cols
-    let i1 ← i + k
-    let i2 ← Slice.index_usize m i1
-    let i3 ← gf.mul i2 f
-    let i4 ← i + k
-    let s ← Slice.update m i4 i3
-    let k1 ← k + 1#usize
-    poly.scale_row_loop s cols r f k1
-  else ok m
-partial_fixpoint
-
-/-- [keyshare_core::poly::scale_row]:
-    Source: 'core/src/poly.rs', lines 83:0-89:1 -/
-@[reducible]
-def poly.scale_row
-  (m : Slice Std.U8) (cols : Std.Usize) (r : Std.Usize) (f : Std.U8) :
-  Result (Slice Std.U8)
-  := do
-  poly.scale_row_loop m cols r f 0#usize
-
-/-- [keyshare_core::poly::add_row_multiple]: loop 0:
-    Source: 'core/src/poly.rs', lines 95:4-98:5 -/
-@[rust_loop]
-def poly.add_row_multiple_loop
-  (m : Slice Std.U8) (cols : Std.Usize) (i : Std.Usize) (r : Std.Usize)
-  (f : Std.U8) (k : Std.Usize) :
-  Result (Slice Std.U8)
-  := do
-  if k < cols
-  then
-    let i1 ← r * cols
-    let i2 ← i1 + k
-    let i3 ← Slice.index_usize m i2
-    let i4 ← gf.mul f i3
-    let i5 ← i * cols
-    let i6 ← i5 + k
-    let i7 ← Slice.index_usize m i6
-    let i8 ← lift (i7 ^^^ i4)
-    let s ← Slice.update m i6 i8
-    let k1 ← k + 1#usize
-    poly.add_row_multiple_loop s cols i r f k1
-  else ok m
-partial_fixpoint
-
-/-- [keyshare_core::poly::add_row_multiple]:
-    Source: 'core/src/poly.rs', lines 93:0-99:1 -/
-@[reducible]
-def poly.add_row_multiple
-  (m : Slice Std.U8) (cols : Std.Usize) (i : Std.Usize) (r : Std.Usize)
-  (f : Std.U8) :
-  Result (Slice Std.U8)
-  := do
-  poly.add_row_multiple_loop m cols i r f 0#usize
-
-/-- [keyshare_core::poly::find_pivot]: loop 0:
-    Source: 'core/src/poly.rs', lines 105:4-107:5 -/
-@[rust_loop]
-def poly.find_pivot_loop
-  (m : Slice Std.U8) (rows : Std.Usize) (cols : Std.Usize) (c : Std.Usize)
-  (p : Std.Usize) :
-  Result Std.Usize
-  := do
-  if p < rows
-  then
-    let i ← p * cols
-    let i1 ← i + c
-    let i2 ← Slice.index_usize m i1
-    if i2 = 0#u8
-    then let p1 ← p + 1#usize
-         poly.find_pivot_loop m rows cols c p1
-    else ok p
-  else ok p
-partial_fixpoint
-
-/-- [keyshare_core::poly::find_pivot]:
-    Source: 'core/src/poly.rs', lines 103:0-109:1 -/
-@[reducible]
-def poly.find_pivot
-  (m : Slice Std.U8) (rows : Std.Usize) (cols : Std.Usize) (r : Std.Usize)
-  (c : Std.Usize) :
-  Result Std.Usize
-  := do
-  poly.find_pivot_loop m rows cols c r
-
-/-- [keyshare_core::poly::eliminate_column]: loop 0:
-    Source: 'core/src/poly.rs', lines 115:4-122:5 -/
-@[rust_loop]
-def poly.eliminate_column_loop
-  (m : Slice Std.U8) (rhs : Slice Std.U8) (rows : Std.Usize) (cols : Std.Usize)
-  (r : Std.Usize) (c : Std.Usize) (i : Std.Usize) :
-  Result ((Slice Std.U8) × (Slice Std.U8))
-  := do
-  if i < rows
-  then
-    let i1 ← i * cols
-    let i2 ← i1 + c
-    let f ← Slice.index_usize m i2
-    let (m1, rhs1) ←
-      if i != r
-      then
-        if f != 0#u8
-        then
-          do
-          let m2 ← poly.add_row_multiple m cols i r f
-          let i3 ← Slice.index_usize rhs r
-          let i4 ← gf.mul f i3
-          let i5 ← Slice.index_usize rhs i
-          let i6 ← lift (i5 ^^^ i4)
-          let s ← Slice.update rhs i i6
-          ok (m2, s)
-        else ok (m, rhs)
-      else ok (m, rhs)
-    let i3 ← i + 1#usize
-    poly.eliminate_column_loop m1 rhs1 rows cols r c i3
-  else ok (m, rhs)
-partial_fixpoint
-
-/-- [keyshare_core::poly::eliminate_column]:
-    Source: 'core/src/poly.rs', lines 113:0-123:1 -/
-@[reducible]
-def poly.eliminate_column
-  (m : Slice Std.U8) (rhs : Slice Std.U8) (rows : Std.Usize) (cols : Std.Usize)
-  (r : Std.Usize) (c : Std.Usize) :
-  Result ((Slice Std.U8) × (Slice Std.U8))
-  := do
-  poly.eliminate_column_loop m rhs rows cols r c 0#usize
-
-/-- [keyshare_core::poly::solve]: loop 0:
-    Source: 'core/src/poly.rs', lines 132:4-149:5 -/
-@[rust_loop]
-def poly.solve_loop0
-  (m : Slice Std.U8) (rhs : Slice Std.U8) (rows : Std.Usize) (cols : Std.Usize)
-  (pivots : alloc.vec.Vec Std.Usize) (r : Std.Usize) (c : Std.Usize) :
-  Result ((Slice Std.U8) × (Slice Std.U8) × (alloc.vec.Vec Std.Usize) ×
-    Std.Usize)
-  := do
-  if c < cols
-  then
-    if r < rows
-    then
-      let p ← poly.find_pivot m rows cols r c
-      let (m1, rhs1, pivots1, r1) ←
-        if p < rows
-        then
-          do
-          let (m2, rhs2) ←
-            if p != r
-            then
-              do
-              let m3 ← poly.swap_rows m cols p r
-              let t ← Slice.index_usize rhs p
-              let i ← Slice.index_usize rhs r
-              let rhs3 ← Slice.update rhs p i
-              let s ← Slice.update rhs3 r t
-              ok (m3, s)
-            else ok (m, rhs)
-          let i ← r * cols
-          let i1 ← i + c
-          let i2 ← Slice.index_usize m2 i1
-          let iv ← gf.inv i2
-          let m3 ← poly.scale_row m2 cols r iv
-          let i3 ← Slice.index_usize rhs2 r
-          let i4 ← gf.mul i3 iv
-          let rhs3 ← Slice.update rhs2 r i4
-          let (m4, rhs4) ← poly.eliminate_column m3 rhs3 rows cols r c
-          let pivots2 ← alloc.vec.Vec.push pivots c
-          let r2 ← r + 1#usize
-          ok (m4, rhs4, pivots2, r2)
-        else ok (m, rhs, pivots, r)
-      let c1 ← c + 1#usize
-      poly.solve_loop0 m1 rhs1 rows cols pivots1 r1 c1
-    else ok (m, rhs, pivots, r)
-  else ok (m, rhs, pivots, r)
-partial_fixpoint
-
-/-- [keyshare_core::poly::solve]: loop 2:
-    Source: 'core/src/poly.rs', lines 159:4-162:5 -/
-@[rust_loop]
-def poly.solve_loop1_loop0
-  (rhs : Slice Std.U8) (pivots : alloc.vec.Vec Std.Usize)
-  (v : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+def shamir.recover_at_loop0_loop0
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (width : Std.Usize) (i : Std.Usize)
+  (col : alloc.vec.Vec Std.U8) (j : Std.Usize) :
   Result (alloc.vec.Vec Std.U8)
   := do
-  let i1 := alloc.vec.Vec.len pivots
-  if i < i1
+  let i1 := Slice.len xs
+  if j < i1
   then
-    let i2 ← Slice.index_usize rhs i
-    let i3 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
-        pivots i
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8) v
-        i3
-    let i4 ← i + 1#usize
-    let v1 := index_mut_back i2
-    poly.solve_loop1_loop0 rhs pivots v1 i4
-  else ok v
+    let i2 ← j * width
+    let i3 ← i2 + i
+    let i4 ← Slice.index_usize ys i3
+    let col1 ← alloc.vec.Vec.push col i4
+    let j1 ← j + 1#usize
+    shamir.recover_at_loop0_loop0 xs ys width i col1 j1
+  else ok col
 partial_fixpoint
 
-/-- [keyshare_core::poly::solve]: loop 1:
-    Source: 'core/src/poly.rs', lines 151:4-164:1 -/
+/-- [keyshare_core::shamir::recover_at]: loop 2:
+    Source: 'core/src/shamir.rs', lines 56:8-59:9
+    Visibility: public -/
 @[rust_loop]
-def poly.solve_loop1
-  (rhs : Slice Std.U8) (rows : Std.Usize) (cols : Std.Usize)
-  (pivots : alloc.vec.Vec Std.Usize) (i : Std.Usize) :
+def shamir.recover_at_loop0_loop1
+  (col : alloc.vec.Vec Std.U8) (j : Std.Usize) : Result Unit := do
+  let i := alloc.vec.Vec.len col
+  if j < i
+  then
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8)
+        col j
+    let j1 ← j + 1#usize
+    let col1 := index_mut_back 0#u8
+    shamir.recover_at_loop0_loop1 col1 j1
+  else ok ()
+partial_fixpoint
+
+/-- [keyshare_core::shamir::recover_at]: loop 0:
+    Source: 'core/src/shamir.rs', lines 46:4-61:5
+    Visibility: public -/
+@[rust_loop]
+def shamir.recover_at_loop0
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (width : Std.Usize)
+  (l : alloc.vec.Vec Std.U8) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if i < width
+  then
+    let col ←
+      shamir.recover_at_loop0_loop0 xs ys width i (alloc.vec.Vec.new Std.U8)
+        0#usize
+    let s := alloc.vec.Vec.deref col
+    let s1 := alloc.vec.Vec.deref l
+    let i1 ← poly.dot s s1
+    let out1 ← alloc.vec.Vec.push out i1
+    shamir.recover_at_loop0_loop1 col 0#usize
+    let i2 ← i + 1#usize
+    shamir.recover_at_loop0 xs ys width l out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::shamir::recover_at]:
+    Source: 'core/src/shamir.rs', lines 42:0-63:1
+    Visibility: public -/
+def shamir.recover_at
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (width : Std.Usize) (x : Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let l ← poly.lagrange_at xs x
+  shamir.recover_at_loop0 xs ys width l (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::fec::encode_block]: loop 0:
+    Source: 'core/src/fec.rs', lines 116:4-120:5 -/
+@[rust_loop]
+def fec.encode_block_loop
+  (p : Std.Usize) (kb : Std.Usize) (out : alloc.vec.Vec Std.U8)
+  (rows : alloc.vec.Vec Std.U8) (xs : alloc.vec.Vec Std.U8) (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if j < p
+  then
+    let s := alloc.vec.Vec.deref xs
+    let s1 := alloc.vec.Vec.deref rows
+    let i ← kb + j
+    let i1 ← lift (UScalar.cast .U8 i)
+    let parity ← shamir.recover_at s s1 fec.LINE_BYTES i1
+    let s2 := alloc.vec.Vec.deref parity
+    let out1 ← fec.append out s2
+    let j1 ← j + 1#usize
+    fec.encode_block_loop p kb out1 rows xs j1
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::fec::encode_block]:
+    Source: 'core/src/fec.rs', lines 111:0-122:1 -/
+def fec.encode_block
+  (payload : Slice Std.U8) (k : Std.Usize) (p : Std.Usize) (b : Std.Usize)
+  (kb : Std.Usize) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let rows ← fec.block_rows payload k b kb
+  let s := alloc.vec.Vec.deref rows
+  let out1 ← fec.append out s
+  let xs ← fec.positions kb
+  let out2 ← fec.encode_block_loop p kb out1 rows xs 0#usize
+  let (s1, _) ← lift (alloc.vec.Vec.deref_mut rows)
+  let _ ← sharing.wipe s1
+  ok out2
+
+/-- [keyshare_core::fec::encode]: loop 0:
+    Source: 'core/src/fec.rs', lines 133:4-137:5
+    Visibility: public -/
+@[rust_loop]
+def fec.encode_loop
+  (payload : Slice Std.U8) (k : Std.Usize) (p : Std.Usize)
+  (out : alloc.vec.Vec Std.U8) (nb : Std.Usize) (b : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if b < nb
+  then
+    let i := Slice.len payload
+    let kb ← fec.block_data i k b
+    let out1 ← fec.encode_block payload k p b kb out
+    let b1 ← b + 1#usize
+    fec.encode_loop payload k p out1 nb b1
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::fec::encode]:
+    Source: 'core/src/fec.rs', lines 126:0-139:1
+    Visibility: public -/
+def fec.encode
+  (payload : Slice Std.U8) (k : Std.Usize) (p : Std.Usize) :
   Result (Option (alloc.vec.Vec Std.U8))
   := do
-  if i < rows
+  let i := Slice.len payload
+  let b ← fec.layout_ok i k p
+  if b
   then
-    let i1 ← Slice.index_usize rhs i
-    if i1 != 0#u8
-    then ok none
-    else let i2 ← i + 1#usize
-         poly.solve_loop1 rhs rows cols pivots i2
-  else
-    let v ← alloc.vec.from_elem core.clone.CloneU8 0#u8 cols
-    let v1 ← poly.solve_loop1_loop0 rhs pivots v 0#usize
-    ok (some v1)
+    let i1 := Slice.len payload
+    let nb ← fec.blocks i1 k
+    let out ←
+      fec.encode_loop payload k p (alloc.vec.Vec.new Std.U8) nb 0#usize
+    ok (some out)
+  else ok none
+
+/-- [keyshare_core::fec::read_positions]: loop 0:
+    Source: 'core/src/fec.rs', lines 146:4-151:5 -/
+@[rust_loop]
+def fec.read_positions_loop
+  (present : Slice Bool) (start : Std.Usize) (len : Std.Usize)
+  (xs : alloc.vec.Vec Std.U8) (q : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if q < len
+  then
+    let i ← start + q
+    let b ← Slice.index_usize present i
+    let xs1 ←
+      if b
+      then do
+           let i1 ← lift (UScalar.cast .U8 q)
+           alloc.vec.Vec.push xs i1
+      else ok xs
+    let q1 ← q + 1#usize
+    fec.read_positions_loop present start len xs1 q1
+  else ok xs
 partial_fixpoint
 
-/-- [keyshare_core::poly::solve]:
-    Source: 'core/src/poly.rs', lines 128:0-164:1 -/
-def poly.solve
-  (m : Slice Std.U8) (rhs : Slice Std.U8) (rows : Std.Usize) (cols : Std.Usize)
-  :
-  Result ((Option (alloc.vec.Vec Std.U8)) × (Slice Std.U8) × (Slice Std.U8))
+/-- [keyshare_core::fec::read_positions]:
+    Source: 'core/src/fec.rs', lines 143:0-153:1 -/
+@[reducible]
+def fec.read_positions
+  (present : Slice Bool) (start : Std.Usize) (len : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
   := do
-  let (m1, rhs1, pivots, r) ←
-    poly.solve_loop0 m rhs rows cols (alloc.vec.Vec.new Std.Usize) 0#usize
-      0#usize
-  let o ← poly.solve_loop1 rhs1 rows cols pivots r
-  ok (o, m1, rhs1)
+  fec.read_positions_loop present start len (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::fec::read_lines]: loop 1:
+    Source: 'core/src/fec.rs', lines 163:8-166:9 -/
+@[rust_loop]
+def fec.read_lines_loop0_loop0
+  (lines : Slice Std.U8) (ys : alloc.vec.Vec Std.U8) (base : Std.Usize)
+  (c : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if c < fec.LINE_BYTES
+  then
+    let i ← base + c
+    let i1 ← Slice.index_usize lines i
+    let ys1 ← alloc.vec.Vec.push ys i1
+    let c1 ← c + 1#usize
+    fec.read_lines_loop0_loop0 lines ys1 base c1
+  else ok ys
+partial_fixpoint
+
+/-- [keyshare_core::fec::read_lines]: loop 0:
+    Source: 'core/src/fec.rs', lines 160:4-168:5 -/
+@[rust_loop]
+def fec.read_lines_loop0
+  (lines : Slice Std.U8) (start : Std.Usize) (xs : Slice Std.U8)
+  (ys : alloc.vec.Vec Std.U8) (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i := Slice.len xs
+  if j < i
+  then
+    let i1 ← Slice.index_usize xs j
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let i3 ← start + i2
+    let base ← i3 * fec.LINE_BYTES
+    let ys1 ← fec.read_lines_loop0_loop0 lines ys base 0#usize
+    let j1 ← j + 1#usize
+    fec.read_lines_loop0 lines start xs ys1 j1
+  else ok ys
+partial_fixpoint
+
+/-- [keyshare_core::fec::read_lines]:
+    Source: 'core/src/fec.rs', lines 157:0-170:1 -/
+@[reducible]
+def fec.read_lines
+  (lines : Slice Std.U8) (start : Std.Usize) (xs : Slice Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  fec.read_lines_loop0 lines start xs (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::fec::column]: loop 0:
+    Source: 'core/src/fec.rs', lines 176:4-179:5 -/
+@[rust_loop]
+def fec.column_loop
+  (ys : Slice Std.U8) (n : Std.Usize) (c : Std.Usize)
+  (col : alloc.vec.Vec Std.U8) (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if j < n
+  then
+    let i ← j * fec.LINE_BYTES
+    let i1 ← i + c
+    let i2 ← Slice.index_usize ys i1
+    let col1 ← alloc.vec.Vec.push col i2
+    let j1 ← j + 1#usize
+    fec.column_loop ys n c col1 j1
+  else ok col
+partial_fixpoint
+
+/-- [keyshare_core::fec::column]:
+    Source: 'core/src/fec.rs', lines 173:0-181:1 -/
+@[reducible]
+def fec.column
+  (ys : Slice Std.U8) (n : Std.Usize) (c : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  fec.column_loop ys n c (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::poly::eval]: loop 0:
+    Source: 'core/src/poly.rs', lines 20:4-23:5
+    Visibility: public -/
+@[rust_loop]
+def poly.eval_loop
+  (coeffs : Slice Std.U8) (x : Std.U8) (acc : Std.U8) (i : Std.Usize) :
+  Result Std.U8
+  := do
+  if i > 0#usize
+  then
+    let i1 ← i - 1#usize
+    let i2 ← gf.mul acc x
+    let i3 ← Slice.index_usize coeffs i1
+    let acc1 ← lift (i2 ^^^ i3)
+    poly.eval_loop coeffs x acc1 i1
+  else ok acc
+partial_fixpoint
+
+/-- [keyshare_core::poly::eval]:
+    Source: 'core/src/poly.rs', lines 17:0-25:1
+    Visibility: public -/
+def poly.eval (coeffs : Slice Std.U8) (x : Std.U8) : Result Std.U8 := do
+  let i := Slice.len coeffs
+  poly.eval_loop coeffs x 0#u8 i
+
+/-- [keyshare_core::poly::disagreements]: loop 0:
+    Source: 'core/src/poly.rs', lines 215:4-220:5
+    Visibility: public -/
+@[rust_loop]
+def poly.disagreements_loop
+  (f : Slice Std.U8) (xs : Slice Std.U8) (ys : Slice Std.U8)
+  (wrong : Std.Usize) (j : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i := Slice.len xs
+  if j < i
+  then
+    let i1 ← Slice.index_usize xs j
+    let i2 ← poly.eval f i1
+    let i3 ← Slice.index_usize ys j
+    let wrong1 ← if i2 != i3
+                   then wrong + 1#usize
+                   else ok wrong
+    let j1 ← j + 1#usize
+    poly.disagreements_loop f xs ys wrong1 j1
+  else ok wrong
+partial_fixpoint
+
+/-- [keyshare_core::poly::disagreements]:
+    Source: 'core/src/poly.rs', lines 212:0-222:1
+    Visibility: public -/
+@[reducible]
+def poly.disagreements
+  (f : Slice Std.U8) (xs : Slice Std.U8) (ys : Slice Std.U8) :
+  Result Std.Usize
+  := do
+  poly.disagreements_loop f xs ys 0#usize 0#usize
 
 /-- [keyshare_core::poly::divide_exact]: loop 0:
     Source: 'core/src/poly.rs', lines 172:8-178:31 -/
@@ -598,38 +777,282 @@ def poly.divide_exact
     let (rem1, q1) ← poly.divide_exact_loop2 den dd rem q qlen
     poly.divide_exact_loop3 rem1 q1 0#usize
 
-/-- [keyshare_core::poly::disagreements]: loop 0:
-    Source: 'core/src/poly.rs', lines 215:4-220:5
-    Visibility: public -/
+/-- [keyshare_core::poly::add_row_multiple]: loop 0:
+    Source: 'core/src/poly.rs', lines 95:4-98:5 -/
 @[rust_loop]
-def poly.disagreements_loop
-  (f : Slice Std.U8) (xs : Slice Std.U8) (ys : Slice Std.U8)
-  (wrong : Std.Usize) (j : Std.Usize) :
-  Result Std.Usize
+def poly.add_row_multiple_loop
+  (m : Slice Std.U8) (cols : Std.Usize) (i : Std.Usize) (r : Std.Usize)
+  (f : Std.U8) (k : Std.Usize) :
+  Result (Slice Std.U8)
   := do
-  let i := Slice.len xs
-  if j < i
+  if k < cols
   then
-    let i1 ← Slice.index_usize xs j
-    let i2 ← poly.eval f i1
-    let i3 ← Slice.index_usize ys j
-    let wrong1 ← if i2 != i3
-                   then wrong + 1#usize
-                   else ok wrong
-    let j1 ← j + 1#usize
-    poly.disagreements_loop f xs ys wrong1 j1
-  else ok wrong
+    let i1 ← r * cols
+    let i2 ← i1 + k
+    let i3 ← Slice.index_usize m i2
+    let i4 ← gf.mul f i3
+    let i5 ← i * cols
+    let i6 ← i5 + k
+    let i7 ← Slice.index_usize m i6
+    let i8 ← lift (i7 ^^^ i4)
+    let s ← Slice.update m i6 i8
+    let k1 ← k + 1#usize
+    poly.add_row_multiple_loop s cols i r f k1
+  else ok m
 partial_fixpoint
 
-/-- [keyshare_core::poly::disagreements]:
-    Source: 'core/src/poly.rs', lines 212:0-222:1
-    Visibility: public -/
+/-- [keyshare_core::poly::add_row_multiple]:
+    Source: 'core/src/poly.rs', lines 93:0-99:1 -/
 @[reducible]
-def poly.disagreements
-  (f : Slice Std.U8) (xs : Slice Std.U8) (ys : Slice Std.U8) :
+def poly.add_row_multiple
+  (m : Slice Std.U8) (cols : Std.Usize) (i : Std.Usize) (r : Std.Usize)
+  (f : Std.U8) :
+  Result (Slice Std.U8)
+  := do
+  poly.add_row_multiple_loop m cols i r f 0#usize
+
+/-- [keyshare_core::poly::eliminate_column]: loop 0:
+    Source: 'core/src/poly.rs', lines 115:4-122:5 -/
+@[rust_loop]
+def poly.eliminate_column_loop
+  (m : Slice Std.U8) (rhs : Slice Std.U8) (rows : Std.Usize) (cols : Std.Usize)
+  (r : Std.Usize) (c : Std.Usize) (i : Std.Usize) :
+  Result ((Slice Std.U8) × (Slice Std.U8))
+  := do
+  if i < rows
+  then
+    let i1 ← i * cols
+    let i2 ← i1 + c
+    let f ← Slice.index_usize m i2
+    let (m1, rhs1) ←
+      if i != r
+      then
+        if f != 0#u8
+        then
+          do
+          let m2 ← poly.add_row_multiple m cols i r f
+          let i3 ← Slice.index_usize rhs r
+          let i4 ← gf.mul f i3
+          let i5 ← Slice.index_usize rhs i
+          let i6 ← lift (i5 ^^^ i4)
+          let s ← Slice.update rhs i i6
+          ok (m2, s)
+        else ok (m, rhs)
+      else ok (m, rhs)
+    let i3 ← i + 1#usize
+    poly.eliminate_column_loop m1 rhs1 rows cols r c i3
+  else ok (m, rhs)
+partial_fixpoint
+
+/-- [keyshare_core::poly::eliminate_column]:
+    Source: 'core/src/poly.rs', lines 113:0-123:1 -/
+@[reducible]
+def poly.eliminate_column
+  (m : Slice Std.U8) (rhs : Slice Std.U8) (rows : Std.Usize) (cols : Std.Usize)
+  (r : Std.Usize) (c : Std.Usize) :
+  Result ((Slice Std.U8) × (Slice Std.U8))
+  := do
+  poly.eliminate_column_loop m rhs rows cols r c 0#usize
+
+/-- [keyshare_core::poly::find_pivot]: loop 0:
+    Source: 'core/src/poly.rs', lines 105:4-107:5 -/
+@[rust_loop]
+def poly.find_pivot_loop
+  (m : Slice Std.U8) (rows : Std.Usize) (cols : Std.Usize) (c : Std.Usize)
+  (p : Std.Usize) :
   Result Std.Usize
   := do
-  poly.disagreements_loop f xs ys 0#usize 0#usize
+  if p < rows
+  then
+    let i ← p * cols
+    let i1 ← i + c
+    let i2 ← Slice.index_usize m i1
+    if i2 = 0#u8
+    then let p1 ← p + 1#usize
+         poly.find_pivot_loop m rows cols c p1
+    else ok p
+  else ok p
+partial_fixpoint
+
+/-- [keyshare_core::poly::find_pivot]:
+    Source: 'core/src/poly.rs', lines 103:0-109:1 -/
+@[reducible]
+def poly.find_pivot
+  (m : Slice Std.U8) (rows : Std.Usize) (cols : Std.Usize) (r : Std.Usize)
+  (c : Std.Usize) :
+  Result Std.Usize
+  := do
+  poly.find_pivot_loop m rows cols c r
+
+/-- [keyshare_core::poly::scale_row]: loop 0:
+    Source: 'core/src/poly.rs', lines 85:4-88:5 -/
+@[rust_loop]
+def poly.scale_row_loop
+  (m : Slice Std.U8) (cols : Std.Usize) (r : Std.Usize) (f : Std.U8)
+  (k : Std.Usize) :
+  Result (Slice Std.U8)
+  := do
+  if k < cols
+  then
+    let i ← r * cols
+    let i1 ← i + k
+    let i2 ← Slice.index_usize m i1
+    let i3 ← gf.mul i2 f
+    let i4 ← i + k
+    let s ← Slice.update m i4 i3
+    let k1 ← k + 1#usize
+    poly.scale_row_loop s cols r f k1
+  else ok m
+partial_fixpoint
+
+/-- [keyshare_core::poly::scale_row]:
+    Source: 'core/src/poly.rs', lines 83:0-89:1 -/
+@[reducible]
+def poly.scale_row
+  (m : Slice Std.U8) (cols : Std.Usize) (r : Std.Usize) (f : Std.U8) :
+  Result (Slice Std.U8)
+  := do
+  poly.scale_row_loop m cols r f 0#usize
+
+/-- [keyshare_core::poly::swap_rows]: loop 0:
+    Source: 'core/src/poly.rs', lines 74:4-79:5 -/
+@[rust_loop]
+def poly.swap_rows_loop
+  (m : Slice Std.U8) (cols : Std.Usize) (a : Std.Usize) (b : Std.Usize)
+  (k : Std.Usize) :
+  Result (Slice Std.U8)
+  := do
+  if k < cols
+  then
+    let i ← a * cols
+    let i1 ← i + k
+    let t ← Slice.index_usize m i1
+    let i2 ← b * cols
+    let i3 ← i2 + k
+    let i4 ← Slice.index_usize m i3
+    let i5 ← i + k
+    let m1 ← Slice.update m i5 i4
+    let i6 ← i2 + k
+    let s ← Slice.update m1 i6 t
+    let k1 ← k + 1#usize
+    poly.swap_rows_loop s cols a b k1
+  else ok m
+partial_fixpoint
+
+/-- [keyshare_core::poly::swap_rows]:
+    Source: 'core/src/poly.rs', lines 72:0-80:1 -/
+@[reducible]
+def poly.swap_rows
+  (m : Slice Std.U8) (cols : Std.Usize) (a : Std.Usize) (b : Std.Usize) :
+  Result (Slice Std.U8)
+  := do
+  poly.swap_rows_loop m cols a b 0#usize
+
+/-- [keyshare_core::poly::solve]: loop 0:
+    Source: 'core/src/poly.rs', lines 132:4-149:5 -/
+@[rust_loop]
+def poly.solve_loop0
+  (m : Slice Std.U8) (rhs : Slice Std.U8) (rows : Std.Usize) (cols : Std.Usize)
+  (pivots : alloc.vec.Vec Std.Usize) (r : Std.Usize) (c : Std.Usize) :
+  Result ((Slice Std.U8) × (Slice Std.U8) × (alloc.vec.Vec Std.Usize) ×
+    Std.Usize)
+  := do
+  if c < cols
+  then
+    if r < rows
+    then
+      let p ← poly.find_pivot m rows cols r c
+      let (m1, rhs1, pivots1, r1) ←
+        if p < rows
+        then
+          do
+          let (m2, rhs2) ←
+            if p != r
+            then
+              do
+              let m3 ← poly.swap_rows m cols p r
+              let t ← Slice.index_usize rhs p
+              let i ← Slice.index_usize rhs r
+              let rhs3 ← Slice.update rhs p i
+              let s ← Slice.update rhs3 r t
+              ok (m3, s)
+            else ok (m, rhs)
+          let i ← r * cols
+          let i1 ← i + c
+          let i2 ← Slice.index_usize m2 i1
+          let iv ← gf.inv i2
+          let m3 ← poly.scale_row m2 cols r iv
+          let i3 ← Slice.index_usize rhs2 r
+          let i4 ← gf.mul i3 iv
+          let rhs3 ← Slice.update rhs2 r i4
+          let (m4, rhs4) ← poly.eliminate_column m3 rhs3 rows cols r c
+          let pivots2 ← alloc.vec.Vec.push pivots c
+          let r2 ← r + 1#usize
+          ok (m4, rhs4, pivots2, r2)
+        else ok (m, rhs, pivots, r)
+      let c1 ← c + 1#usize
+      poly.solve_loop0 m1 rhs1 rows cols pivots1 r1 c1
+    else ok (m, rhs, pivots, r)
+  else ok (m, rhs, pivots, r)
+partial_fixpoint
+
+/-- [keyshare_core::poly::solve]: loop 2:
+    Source: 'core/src/poly.rs', lines 159:4-162:5 -/
+@[rust_loop]
+def poly.solve_loop1_loop0
+  (rhs : Slice Std.U8) (pivots : alloc.vec.Vec Std.Usize)
+  (v : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := alloc.vec.Vec.len pivots
+  if i < i1
+  then
+    let i2 ← Slice.index_usize rhs i
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+        pivots i
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8) v
+        i3
+    let i4 ← i + 1#usize
+    let v1 := index_mut_back i2
+    poly.solve_loop1_loop0 rhs pivots v1 i4
+  else ok v
+partial_fixpoint
+
+/-- [keyshare_core::poly::solve]: loop 1:
+    Source: 'core/src/poly.rs', lines 151:4-164:1 -/
+@[rust_loop]
+def poly.solve_loop1
+  (rhs : Slice Std.U8) (rows : Std.Usize) (cols : Std.Usize)
+  (pivots : alloc.vec.Vec Std.Usize) (i : Std.Usize) :
+  Result (Option (alloc.vec.Vec Std.U8))
+  := do
+  if i < rows
+  then
+    let i1 ← Slice.index_usize rhs i
+    if i1 != 0#u8
+    then ok none
+    else let i2 ← i + 1#usize
+         poly.solve_loop1 rhs rows cols pivots i2
+  else
+    let v ← alloc.vec.from_elem core.clone.CloneU8 0#u8 cols
+    let v1 ← poly.solve_loop1_loop0 rhs pivots v 0#usize
+    ok (some v1)
+partial_fixpoint
+
+/-- [keyshare_core::poly::solve]:
+    Source: 'core/src/poly.rs', lines 128:0-164:1 -/
+def poly.solve
+  (m : Slice Std.U8) (rhs : Slice Std.U8) (rows : Std.Usize) (cols : Std.Usize)
+  :
+  Result ((Option (alloc.vec.Vec Std.U8)) × (Slice Std.U8) × (Slice Std.U8))
+  := do
+  let (m1, rhs1, pivots, r) ←
+    poly.solve_loop0 m rhs rows cols (alloc.vec.Vec.new Std.Usize) 0#usize
+      0#usize
+  let o ← poly.solve_loop1 rhs1 rows cols pivots r
+  ok (o, m1, rhs1)
 
 /-- [keyshare_core::poly::berlekamp_welch]: loop 1:
     Source: 'core/src/poly.rs', lines 249:8-256:9
@@ -824,6 +1247,402 @@ def poly.berlekamp_welch
               then ok none
               else ok (some f)
 
+/-- [keyshare_core::fec::decode_column]: loop 0:
+    Source: 'core/src/fec.rs', lines 195:4-198:5 -/
+@[rust_loop]
+def fec.decode_column_loop0
+  (kb : Std.Usize) (c : Std.Usize) (rows : Slice Std.U8)
+  (f : alloc.vec.Vec Std.U8) (q : Std.Usize) :
+  Result (Slice Std.U8)
+  := do
+  if q < kb
+  then
+    let s := alloc.vec.Vec.deref f
+    let i ← lift (UScalar.cast .U8 q)
+    let i1 ← poly.eval s i
+    let i2 ← q * fec.LINE_BYTES
+    let i3 ← i2 + c
+    let s1 ← Slice.update rows i3 i1
+    let q1 ← q + 1#usize
+    fec.decode_column_loop0 kb c s1 f q1
+  else ok rows
+partial_fixpoint
+
+/-- [keyshare_core::fec::decode_column]: loop 1:
+    Source: 'core/src/fec.rs', lines 200:4-205:5 -/
+@[rust_loop]
+def fec.decode_column_loop1
+  (xs : Slice Std.U8) (wrong : Array Bool 256#usize)
+  (col : alloc.vec.Vec Std.U8) (f : alloc.vec.Vec Std.U8) (j : Std.Usize) :
+  Result (Array Bool 256#usize)
+  := do
+  let i := Slice.len xs
+  if j < i
+  then
+    let s := alloc.vec.Vec.deref f
+    let i1 ← Slice.index_usize xs j
+    let i2 ← poly.eval s i1
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) col j
+    let wrong1 ←
+      if i2 != i3
+      then
+        do
+        let i4 ← lift (UScalar.cast .Usize i1)
+        Array.update wrong i4 true
+      else ok wrong
+    let j1 ← j + 1#usize
+    fec.decode_column_loop1 xs wrong1 col f j1
+  else ok wrong
+partial_fixpoint
+
+/-- [keyshare_core::fec::decode_column]:
+    Source: 'core/src/fec.rs', lines 185:0-209:1 -/
+def fec.decode_column
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (kb : Std.Usize) (c : Std.Usize)
+  (rows : Slice Std.U8) (wrong : Array Bool 256#usize) :
+  Result (Bool × (Slice Std.U8) × (Array Bool 256#usize))
+  := do
+  let i := Slice.len xs
+  let col ← fec.column ys i c
+  let s := alloc.vec.Vec.deref col
+  let o ← poly.berlekamp_welch xs s kb
+  match o with
+  | none =>
+    let (s1, _) ← lift (alloc.vec.Vec.deref_mut col)
+    let _ ← sharing.wipe s1
+    ok (false, rows, wrong)
+  | some f =>
+    let rows1 ← fec.decode_column_loop0 kb c rows f 0#usize
+    let wrong1 ← fec.decode_column_loop1 xs wrong col f 0#usize
+    let (s1, _) ← lift (alloc.vec.Vec.deref_mut col)
+    let _ ← sharing.wipe s1
+    let (s2, _) ← lift (alloc.vec.Vec.deref_mut f)
+    let _ ← sharing.wipe s2
+    ok (true, rows1, wrong1)
+
+/-- [keyshare_core::sharing::prefix]: loop 0:
+    Source: 'core/src/sharing.rs', lines 287:4-290:5 -/
+@[rust_loop]
+def sharing.prefix_loop
+  (xs : Slice Std.U8) (t : Std.Usize) (out : alloc.vec.Vec Std.U8)
+  (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if j < t
+  then
+    let i ← Slice.index_usize xs j
+    let out1 ← alloc.vec.Vec.push out i
+    let j1 ← j + 1#usize
+    sharing.prefix_loop xs t out1 j1
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::sharing::prefix]:
+    Source: 'core/src/sharing.rs', lines 284:0-292:1 -/
+@[reducible]
+def sharing.prefix
+  (xs : Slice Std.U8) (t : Std.Usize) : Result (alloc.vec.Vec Std.U8) := do
+  sharing.prefix_loop xs t (alloc.vec.Vec.new Std.U8) 0#usize
+
+/-- [keyshare_core::sharing::consistent]: loop 1:
+    Source: 'core/src/sharing.rs', lines 303:8-306:9 -/
+@[rust_loop]
+def sharing.consistent_loop0_loop0
+  (ys : Slice Std.U8) (width : Std.Usize) (diff : Std.U8) (j : Std.Usize)
+  (v : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result Std.U8
+  := do
+  if i < width
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v i
+    let i2 ← j * width
+    let i3 ← i2 + i
+    let i4 ← Slice.index_usize ys i3
+    let i5 ← lift (i1 ^^^ i4)
+    let diff1 ← lift (diff ||| i5)
+    let i6 ← i + 1#usize
+    sharing.consistent_loop0_loop0 ys width diff1 j v i6
+  else ok diff
+partial_fixpoint
+
+/-- [keyshare_core::sharing::consistent]: loop 0:
+    Source: 'core/src/sharing.rs', lines 300:4-309:5 -/
+@[rust_loop]
+def sharing.consistent_loop0
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (width : Std.Usize)
+  (base : alloc.vec.Vec Std.U8) (diff : Std.U8) (j : Std.Usize) :
+  Result Std.U8
+  := do
+  let i := Slice.len xs
+  if j < i
+  then
+    let s := alloc.vec.Vec.deref base
+    let i1 ← Slice.index_usize xs j
+    let v ← shamir.recover_at s ys width i1
+    let diff1 ← sharing.consistent_loop0_loop0 ys width diff j v 0#usize
+    let (s1, _) ← lift (alloc.vec.Vec.deref_mut v)
+    let _ ← sharing.wipe s1
+    let j1 ← j + 1#usize
+    sharing.consistent_loop0 xs ys width base diff1 j1
+  else ok diff
+partial_fixpoint
+
+/-- [keyshare_core::sharing::consistent]:
+    Source: 'core/src/sharing.rs', lines 296:0-311:1 -/
+def sharing.consistent
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (t : Std.Usize) (width : Std.Usize) :
+  Result Bool
+  := do
+  let base ← sharing.prefix xs t
+  let diff ← sharing.consistent_loop0 xs ys width base 0#u8 t
+  ok (diff = 0#u8)
+
+/-- [keyshare_core::fec::decode_block]: loop 0:
+    Source: 'core/src/fec.rs', lines 226:8-231:9 -/
+@[rust_loop]
+def fec.decode_block_loop0
+  (ys : Slice Std.U8) (kb : Std.Usize) (out : alloc.vec.Vec Std.U8)
+  (base : alloc.vec.Vec Std.U8) (q : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if q < kb
+  then
+    let s := alloc.vec.Vec.deref base
+    let i ← lift (UScalar.cast .U8 q)
+    let row ← shamir.recover_at s ys fec.LINE_BYTES i
+    let s1 := alloc.vec.Vec.deref row
+    let out1 ← fec.append out s1
+    let (s2, _) ← lift (alloc.vec.Vec.deref_mut row)
+    let _ ← sharing.wipe s2
+    let q1 ← q + 1#usize
+    fec.decode_block_loop0 ys kb out1 base q1
+  else ok out
+partial_fixpoint
+
+/-- [keyshare_core::fec::decode_block]: loop 1:
+    Source: 'core/src/fec.rs', lines 236:4-239:5 -/
+@[rust_loop]
+def fec.decode_block_loop1
+  (kb : Std.Usize) (rows : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 ← kb * fec.LINE_BYTES
+  if i < i1
+  then
+    let rows1 ← alloc.vec.Vec.push rows 0#u8
+    let i2 ← i + 1#usize
+    fec.decode_block_loop1 kb rows1 i2
+  else ok rows
+partial_fixpoint
+
+/-- [keyshare_core::fec::decode_block]: loop 3:
+    Source: 'core/src/fec.rs', lines 252:4-257:5 -/
+@[rust_loop]
+def fec.decode_block_loop2_loop0
+  (start : Std.Usize) (corrected : alloc.vec.Vec Std.Usize)
+  (wrong : Array Bool 256#usize) (q : Std.Usize) :
+  Result (alloc.vec.Vec Std.Usize)
+  := do
+  if q < 256#usize
+  then
+    let b ← Array.index_usize wrong q
+    let corrected1 ←
+      if b
+      then do
+           let i ← start + q
+           alloc.vec.Vec.push corrected i
+      else ok corrected
+    let q1 ← q + 1#usize
+    fec.decode_block_loop2_loop0 start corrected1 wrong q1
+  else ok corrected
+partial_fixpoint
+
+/-- [keyshare_core::fec::decode_block]: loop 2:
+    Source: 'core/src/fec.rs', lines 242:4-259:1 -/
+@[rust_loop]
+def fec.decode_block_loop2
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (kb : Std.Usize) (b : Std.Usize)
+  (start : Std.Usize) (out : alloc.vec.Vec Std.U8)
+  (corrected : alloc.vec.Vec Std.Usize) (rows : alloc.vec.Vec Std.U8)
+  (wrong : Array Bool 256#usize) (c : Std.Usize) :
+  Result ((core.result.Result Unit fec.Error) × (alloc.vec.Vec Std.U8) ×
+    (alloc.vec.Vec Std.Usize))
+  := do
+  if c < fec.LINE_BYTES
+  then
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut rows)
+    let (b1, s1, wrong1) ← fec.decode_column xs ys kb c s wrong
+    if b1
+    then
+      let c1 ← c + 1#usize
+      let rows1 := deref_mut_back s1
+      fec.decode_block_loop2 xs ys kb b start out corrected rows1 wrong1 c1
+    else
+      let rows1 := deref_mut_back s1
+      let (s2, _) ← lift (alloc.vec.Vec.deref_mut rows1)
+      let _ ← sharing.wipe s2
+      ok (core.result.Result.Err (fec.Error.TooManyErrors b), out, corrected)
+  else
+    let s := alloc.vec.Vec.deref rows
+    let out1 ← fec.append out s
+    let (s1, _) ← lift (alloc.vec.Vec.deref_mut rows)
+    let _ ← sharing.wipe s1
+    let corrected1 ←
+      fec.decode_block_loop2_loop0 start corrected wrong 0#usize
+    ok (core.result.Result.Ok (), out1, corrected1)
+partial_fixpoint
+
+/-- [keyshare_core::fec::decode_block]:
+    Source: 'core/src/fec.rs', lines 214:0-259:1 -/
+def fec.decode_block
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (kb : Std.Usize) (b : Std.Usize)
+  (start : Std.Usize) (out : alloc.vec.Vec Std.U8)
+  (corrected : alloc.vec.Vec Std.Usize) :
+  Result ((core.result.Result Unit fec.Error) × (alloc.vec.Vec Std.U8) ×
+    (alloc.vec.Vec Std.Usize))
+  := do
+  let b1 ← sharing.consistent xs ys kb fec.LINE_BYTES
+  if b1
+  then
+    let base ← sharing.prefix xs kb
+    let out1 ← fec.decode_block_loop0 ys kb out base 0#usize
+    ok (core.result.Result.Ok (), out1, corrected)
+  else
+    let rows ← fec.decode_block_loop1 kb (alloc.vec.Vec.new Std.U8) 0#usize
+    let wrong := Array.repeat 256#usize false
+    fec.decode_block_loop2 xs ys kb b start out corrected rows wrong 0#usize
+
+/-- [keyshare_core::fec::decode_one]:
+    Source: 'core/src/fec.rs', lines 263:0-283:1 -/
+def fec.decode_one
+  (lines : Slice Std.U8) (present : Slice Bool) (bytes : Std.Usize)
+  (k : Std.Usize) (p : Std.Usize) (b : Std.Usize) (out : alloc.vec.Vec Std.U8)
+  (corrected : alloc.vec.Vec Std.Usize) :
+  Result ((core.result.Result Unit fec.Error) × (alloc.vec.Vec Std.U8) ×
+    (alloc.vec.Vec Std.Usize))
+  := do
+  let kb ← fec.block_data bytes k b
+  let i ← k + p
+  let start ← b * i
+  let i1 ← kb + p
+  let xs ← fec.read_positions present start i1
+  let i2 := alloc.vec.Vec.len xs
+  if i2 < kb
+  then
+    let i3 := alloc.vec.Vec.len xs
+    ok (core.result.Result.Err (fec.Error.TooFewLines b i3 kb), out, corrected)
+  else
+    let s := alloc.vec.Vec.deref xs
+    let ys ← fec.read_lines lines start s
+    let s1 := alloc.vec.Vec.deref xs
+    let s2 := alloc.vec.Vec.deref ys
+    let (r, out1, corrected1) ←
+      fec.decode_block s1 s2 kb b start out corrected
+    let (s3, _) ← lift (alloc.vec.Vec.deref_mut ys)
+    let _ ← sharing.wipe s3
+    ok (r, out1, corrected1)
+
+/-- [keyshare_core::fec::decode]: loop 0:
+    Source: 'core/src/fec.rs', lines 301:4-307:5
+    Visibility: public -/
+@[rust_loop]
+def fec.decode_loop0
+  (lines : Slice Std.U8) (present : Slice Bool) (bytes : Std.Usize)
+  (k : Std.Usize) (p : Std.Usize) (out : alloc.vec.Vec Std.U8)
+  (corrected : alloc.vec.Vec Std.Usize) (nb : Std.Usize)
+  (status : core.result.Result Unit fec.Error) (b : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.Usize) ×
+    (core.result.Result Unit fec.Error))
+  := do
+  if b < nb
+  then
+    let (out1, corrected1, status1) ←
+      match status with
+      | core.result.Result.Ok _ =>
+        do
+        let (status2, out2, corrected2) ←
+          fec.decode_one lines present bytes k p b out corrected
+        ok (out2, corrected2, status2)
+      | core.result.Result.Err _ => ok (out, corrected, status)
+    let b1 ← b + 1#usize
+    fec.decode_loop0 lines present bytes k p out1 corrected1 nb status1 b1
+  else ok (out, corrected, status)
+partial_fixpoint
+
+/-- [keyshare_core::fec::decode]: loop 1:
+    Source: 'core/src/fec.rs', lines 317:4-320:5
+    Visibility: public -/
+@[rust_loop]
+def fec.decode_loop1
+  (bytes : Std.Usize) (out : alloc.vec.Vec Std.U8)
+  (payload : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if i < bytes
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) out i
+    let payload1 ← alloc.vec.Vec.push payload i1
+    let i2 ← i + 1#usize
+    fec.decode_loop1 bytes out payload1 i2
+  else ok payload
+partial_fixpoint
+
+/-- [keyshare_core::fec::decode]:
+    Source: 'core/src/fec.rs', lines 288:0-323:1
+    Visibility: public -/
+def fec.decode
+  (lines : Slice Std.U8) (present : Slice Bool) (bytes : Std.Usize)
+  (k : Std.Usize) (p : Std.Usize) :
+  Result (core.result.Result fec.Decoded fec.Error)
+  := do
+  let b ← fec.layout_ok bytes k p
+  if b
+  then
+    let total ← fec.total_lines bytes k p
+    let i := Slice.len present
+    if i != total
+    then ok (core.result.Result.Err fec.Error.BadLayout)
+    else
+      let i1 := Slice.len lines
+      let i2 ← i1 / fec.LINE_BYTES
+      if i2 != total
+      then ok (core.result.Result.Err fec.Error.BadLayout)
+      else
+        let i3 := Slice.len lines
+        let i4 ← i3 % fec.LINE_BYTES
+        if i4 != 0#usize
+        then ok (core.result.Result.Err fec.Error.BadLayout)
+        else
+          let nb ← fec.blocks bytes k
+          let (out, corrected, status) ←
+            fec.decode_loop0 lines present bytes k p (alloc.vec.Vec.new Std.U8)
+              (alloc.vec.Vec.new Std.Usize) nb (core.result.Result.Ok ())
+              0#usize
+          match status with
+          | core.result.Result.Ok _ =>
+            let payload ←
+              fec.decode_loop1 bytes out (alloc.vec.Vec.new Std.U8) 0#usize
+            let (s, _) ← lift (alloc.vec.Vec.deref_mut out)
+            let _ ← sharing.wipe s
+            ok (core.result.Result.Ok { payload, corrected })
+          | core.result.Result.Err e =>
+            let (s, _) ← lift (alloc.vec.Vec.deref_mut out)
+            let _ ← sharing.wipe s
+            ok (core.result.Result.Err e)
+  else ok (core.result.Result.Err fec.Error.BadLayout)
+
+/-- [keyshare_core::poly::interpolate_at]:
+    Source: 'core/src/poly.rs', lines 66:0-69:1
+    Visibility: public -/
+def poly.interpolate_at
+  (xs : Slice Std.U8) (ys : Slice Std.U8) (x : Std.U8) : Result Std.U8 := do
+  let l ← poly.lagrange_at xs x
+  let s := alloc.vec.Vec.deref l
+  poly.dot ys s
+
 /-- [keyshare_core::shamir::share_at]: loop 1:
     Source: 'core/src/shamir.rs', lines 22:8-25:9
     Visibility: public -/
@@ -878,79 +1697,6 @@ def shamir.share_at
   := do
   shamir.share_at_loop0 secret coeffs m x (alloc.vec.Vec.new Std.U8) 0#usize
 
-/-- [keyshare_core::shamir::recover_at]: loop 1:
-    Source: 'core/src/shamir.rs', lines 49:8-52:9
-    Visibility: public -/
-@[rust_loop]
-def shamir.recover_at_loop0_loop0
-  (xs : Slice Std.U8) (ys : Slice Std.U8) (width : Std.Usize) (i : Std.Usize)
-  (col : alloc.vec.Vec Std.U8) (j : Std.Usize) :
-  Result (alloc.vec.Vec Std.U8)
-  := do
-  let i1 := Slice.len xs
-  if j < i1
-  then
-    let i2 ← j * width
-    let i3 ← i2 + i
-    let i4 ← Slice.index_usize ys i3
-    let col1 ← alloc.vec.Vec.push col i4
-    let j1 ← j + 1#usize
-    shamir.recover_at_loop0_loop0 xs ys width i col1 j1
-  else ok col
-partial_fixpoint
-
-/-- [keyshare_core::shamir::recover_at]: loop 2:
-    Source: 'core/src/shamir.rs', lines 56:8-59:9
-    Visibility: public -/
-@[rust_loop]
-def shamir.recover_at_loop0_loop1
-  (col : alloc.vec.Vec Std.U8) (j : Std.Usize) : Result Unit := do
-  let i := alloc.vec.Vec.len col
-  if j < i
-  then
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8)
-        col j
-    let j1 ← j + 1#usize
-    let col1 := index_mut_back 0#u8
-    shamir.recover_at_loop0_loop1 col1 j1
-  else ok ()
-partial_fixpoint
-
-/-- [keyshare_core::shamir::recover_at]: loop 0:
-    Source: 'core/src/shamir.rs', lines 46:4-61:5
-    Visibility: public -/
-@[rust_loop]
-def shamir.recover_at_loop0
-  (xs : Slice Std.U8) (ys : Slice Std.U8) (width : Std.Usize)
-  (l : alloc.vec.Vec Std.U8) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
-  Result (alloc.vec.Vec Std.U8)
-  := do
-  if i < width
-  then
-    let col ←
-      shamir.recover_at_loop0_loop0 xs ys width i (alloc.vec.Vec.new Std.U8)
-        0#usize
-    let s := alloc.vec.Vec.deref col
-    let s1 := alloc.vec.Vec.deref l
-    let i1 ← poly.dot s s1
-    let out1 ← alloc.vec.Vec.push out i1
-    shamir.recover_at_loop0_loop1 col 0#usize
-    let i2 ← i + 1#usize
-    shamir.recover_at_loop0 xs ys width l out1 i2
-  else ok out
-partial_fixpoint
-
-/-- [keyshare_core::shamir::recover_at]:
-    Source: 'core/src/shamir.rs', lines 42:0-63:1
-    Visibility: public -/
-def shamir.recover_at
-  (xs : Slice Std.U8) (ys : Slice Std.U8) (width : Std.Usize) (x : Std.U8) :
-  Result (alloc.vec.Vec Std.U8)
-  := do
-  let l ← poly.lagrange_at xs x
-  shamir.recover_at_loop0 xs ys width l (alloc.vec.Vec.new Std.U8) 0#usize
-
 /-- [keyshare_core::shamir::recover]:
     Source: 'core/src/shamir.rs', lines 36:0-38:1
     Visibility: public -/
@@ -974,28 +1720,6 @@ def shamir.recover
     Source: 'core/src/sharing.rs', lines 26:0-26:34
     Visibility: public -/
 @[global_simps, irreducible] def sharing.MAX_SHARES : Std.Usize := 255#usize
-
-/-- [keyshare_core::sharing::wipe]: loop 0:
-    Source: 'core/src/sharing.rs', lines 73:4-76:5
-    Visibility: public -/
-@[rust_loop]
-def sharing.wipe_loop
-  (v : Slice Std.U8) (i : Std.Usize) : Result (Slice Std.U8) := do
-  let i1 := Slice.len v
-  if i < i1
-  then
-    let s ← Slice.update v i 0#u8
-    let i2 ← i + 1#usize
-    sharing.wipe_loop s i2
-  else ok v
-partial_fixpoint
-
-/-- [keyshare_core::sharing::wipe]:
-    Source: 'core/src/sharing.rs', lines 71:0-77:1
-    Visibility: public -/
-@[reducible]
-def sharing.wipe (v : Slice Std.U8) : Result (Slice Std.U8) := do
-  sharing.wipe_loop v 0#usize
 
 /-- [keyshare_core::sharing::shamir_random_len]:
     Source: 'core/src/sharing.rs', lines 81:0-83:1
@@ -1464,84 +2188,6 @@ def sharing.points
   := do
   let seen := Array.repeat 256#usize false
   sharing.points_loop bytes n len seen (alloc.vec.Vec.new Std.U8) 0#usize
-
-/-- [keyshare_core::sharing::prefix]: loop 0:
-    Source: 'core/src/sharing.rs', lines 287:4-290:5 -/
-@[rust_loop]
-def sharing.prefix_loop
-  (xs : Slice Std.U8) (t : Std.Usize) (out : alloc.vec.Vec Std.U8)
-  (j : Std.Usize) :
-  Result (alloc.vec.Vec Std.U8)
-  := do
-  if j < t
-  then
-    let i ← Slice.index_usize xs j
-    let out1 ← alloc.vec.Vec.push out i
-    let j1 ← j + 1#usize
-    sharing.prefix_loop xs t out1 j1
-  else ok out
-partial_fixpoint
-
-/-- [keyshare_core::sharing::prefix]:
-    Source: 'core/src/sharing.rs', lines 284:0-292:1 -/
-@[reducible]
-def sharing.prefix
-  (xs : Slice Std.U8) (t : Std.Usize) : Result (alloc.vec.Vec Std.U8) := do
-  sharing.prefix_loop xs t (alloc.vec.Vec.new Std.U8) 0#usize
-
-/-- [keyshare_core::sharing::consistent]: loop 1:
-    Source: 'core/src/sharing.rs', lines 303:8-306:9 -/
-@[rust_loop]
-def sharing.consistent_loop0_loop0
-  (ys : Slice Std.U8) (width : Std.Usize) (diff : Std.U8) (j : Std.Usize)
-  (v : alloc.vec.Vec Std.U8) (i : Std.Usize) :
-  Result Std.U8
-  := do
-  if i < width
-  then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v i
-    let i2 ← j * width
-    let i3 ← i2 + i
-    let i4 ← Slice.index_usize ys i3
-    let i5 ← lift (i1 ^^^ i4)
-    let diff1 ← lift (diff ||| i5)
-    let i6 ← i + 1#usize
-    sharing.consistent_loop0_loop0 ys width diff1 j v i6
-  else ok diff
-partial_fixpoint
-
-/-- [keyshare_core::sharing::consistent]: loop 0:
-    Source: 'core/src/sharing.rs', lines 300:4-309:5 -/
-@[rust_loop]
-def sharing.consistent_loop0
-  (xs : Slice Std.U8) (ys : Slice Std.U8) (width : Std.Usize)
-  (base : alloc.vec.Vec Std.U8) (diff : Std.U8) (j : Std.Usize) :
-  Result Std.U8
-  := do
-  let i := Slice.len xs
-  if j < i
-  then
-    let s := alloc.vec.Vec.deref base
-    let i1 ← Slice.index_usize xs j
-    let v ← shamir.recover_at s ys width i1
-    let diff1 ← sharing.consistent_loop0_loop0 ys width diff j v 0#usize
-    let (s1, _) ← lift (alloc.vec.Vec.deref_mut v)
-    let _ ← sharing.wipe s1
-    let j1 ← j + 1#usize
-    sharing.consistent_loop0 xs ys width base diff1 j1
-  else ok diff
-partial_fixpoint
-
-/-- [keyshare_core::sharing::consistent]:
-    Source: 'core/src/sharing.rs', lines 296:0-311:1 -/
-def sharing.consistent
-  (xs : Slice Std.U8) (ys : Slice Std.U8) (t : Std.Usize) (width : Std.Usize) :
-  Result Bool
-  := do
-  let base ← sharing.prefix xs t
-  let diff ← sharing.consistent_loop0 xs ys width base 0#u8 t
-  ok (diff = 0#u8)
 
 /-- [keyshare_core::sharing::column]: loop 0:
     Source: 'core/src/sharing.rs', lines 317:4-320:5 -/

@@ -33,9 +33,9 @@ use crate::base32;
 use crate::container::{ID_LEN, Id};
 use crate::crypto::sha512;
 use crate::error::{Error, Result, format_err};
-use crate::poly::{berlekamp_welch, dot, eval, lagrange_at};
+use keyshare_core::fec;
 use std::collections::HashMap;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// How to read the characters.
 pub const CHARACTERS: &str =
@@ -147,23 +147,25 @@ impl Header {
 
     /// Number of data lines.
     pub fn data_lines(&self) -> usize {
-        self.bytes.div_ceil(LINE_BYTES)
+        fec::data_lines(self.bytes)
     }
 
     /// Number of blocks.
     pub fn blocks(&self) -> usize {
-        self.data_lines().div_ceil(self.block_data)
+        fec::blocks(self.bytes, self.block_data)
     }
 
     /// Total number of numbered lines.
     pub fn total_lines(&self) -> usize {
-        self.data_lines() + self.blocks() * self.block_parity
+        fec::total_lines(self.bytes, self.block_data, self.block_parity)
     }
 
     /// For block `b`: (index of its first line, its data line count).
     pub fn block(&self, b: usize) -> (usize, usize) {
-        let k = self.block_data.min(self.data_lines() - b * self.block_data);
-        (b * (self.block_data + self.block_parity), k)
+        (
+            b * (self.block_data + self.block_parity),
+            fec::block_data(self.bytes, self.block_data, b),
+        )
     }
 
     /// The block a line belongs to and its position in that block.
@@ -505,108 +507,40 @@ impl Collector {
     /// Recovers the payload from the lines collected so far.
     pub fn finish(&self) -> Result<(Zeroizing<Vec<u8>>, Report)> {
         let h = &self.header;
-        let mut report = Report::default();
-        let mut out = Zeroizing::new(Vec::with_capacity(h.data_lines() * LINE_BYTES));
-        let mut basis_cache: HashMap<(usize, usize), Vec<u8>> = HashMap::new();
-        for b in 0..h.blocks() {
-            let (start, k) = h.block(b);
-            let len = k + h.block_parity;
-            let good: Vec<usize> = (0..len)
-                .filter(|&p| self.lines[start + p].is_some())
-                .collect();
-            report.missing.extend(
-                (0..len)
-                    .filter(|&p| self.lines[start + p].is_none())
-                    .map(|p| start + p + 1),
-            );
-            if good.len() < k {
-                return Err(Error::Unrecoverable(format!(
-                    "block {} (lines {}-{}) has only {} readable lines and needs {}",
-                    b + 1,
+        let mut lines = Zeroizing::new(Vec::with_capacity(self.lines.len() * LINE_BYTES));
+        let mut present = Vec::with_capacity(self.lines.len());
+        for line in &self.lines {
+            lines.extend_from_slice(line.as_ref().unwrap_or(&[0u8; LINE_BYTES]));
+            present.push(line.is_some());
+        }
+        let missing: Vec<usize> = (0..present.len())
+            .filter(|&i| !present[i])
+            .map(|i| i + 1)
+            .collect();
+        match fec::decode(&lines, &present, h.bytes, h.block_data, h.block_parity) {
+            Ok(d) => Ok((
+                Zeroizing::new(d.payload),
+                Report {
+                    missing,
+                    corrected: d.corrected.iter().map(|i| i + 1).collect(),
+                },
+            )),
+            Err(fec::Error::TooFewLines { block, have, need }) => {
+                let (start, k) = h.block(block);
+                let len = k + h.block_parity;
+                Err(Error::Unrecoverable(format!(
+                    "block {} (lines {}-{}) has only {have} readable lines and needs {need}",
+                    block + 1,
                     start + 1,
                     start + len,
-                    good.len(),
-                    k
-                )));
+                )))
             }
-            let present = |p: usize| self.lines[start + p].is_some();
-            let value = |p: usize, c: usize| self.lines[start + p].as_ref().expect("present")[c];
-            let col =
-                |c: usize, ps: &[usize]| -> Vec<u8> { ps.iter().map(|&p| value(p, c)).collect() };
-            // Interpolate from k good lines (the data lines themselves when
-            // they're all readable), fill in missing data lines, and check that
-            // every other readable line agrees.
-            let all_data = (0..k).all(present);
-            let base: Vec<usize> = if all_data {
-                (0..k).collect()
-            } else {
-                good[..k].to_vec()
-            };
-            let base_x: Vec<u8> = base.iter().map(|&p| p as u8).collect();
-            let fill: Vec<usize> = (0..k).filter(|&p| !present(p)).collect();
-            let verify: Vec<usize> = good.iter().copied().filter(|p| !base.contains(p)).collect();
-            let mut basis = |p: usize| -> Vec<u8> {
-                if all_data {
-                    basis_cache
-                        .entry((k, p))
-                        .or_insert_with(|| lagrange_at(&base_x, p as u8))
-                        .clone()
-                } else {
-                    lagrange_at(&base_x, p as u8)
-                }
-            };
-            let fill_b: Vec<Vec<u8>> = fill.iter().map(|&p| basis(p)).collect();
-            let verify_b: Vec<Vec<u8>> = verify.iter().map(|&p| basis(p)).collect();
-            let mut block = vec![[0u8; LINE_BYTES]; k];
-            for (p, row) in block.iter_mut().enumerate() {
-                if present(p) {
-                    *row = *self.lines[start + p].as_ref().expect("present");
-                }
-            }
-            let mut consistent = true;
-            for c in 0..LINE_BYTES {
-                let ys = col(c, &base);
-                for (i, &p) in fill.iter().enumerate() {
-                    block[p][c] = dot(&ys, &fill_b[i]);
-                }
-                for (i, &p) in verify.iter().enumerate() {
-                    if dot(&ys, &verify_b[i]) != value(p, c) {
-                        consistent = false;
-                    }
-                }
-            }
-            if !consistent {
-                // Some line passed its checksum by chance: correct with
-                // Berlekamp–Welch over all good lines.
-                let xs: Vec<u8> = good.iter().map(|&p| p as u8).collect();
-                let mut wrong = vec![false; len];
-                for c in 0..LINE_BYTES {
-                    let ys = col(c, &good);
-                    let f = berlekamp_welch(&xs, &ys, k).ok_or_else(|| {
-                        Error::Unrecoverable(format!(
-                            "block {} has too many damaged lines to correct",
-                            b + 1
-                        ))
-                    })?;
-                    for (p, row) in block.iter_mut().enumerate() {
-                        row[c] = eval(&f, p as u8);
-                    }
-                    for (i, &p) in good.iter().enumerate() {
-                        if eval(&f, p as u8) != ys[i] {
-                            wrong[p] = true;
-                        }
-                    }
-                }
-                report
-                    .corrected
-                    .extend((0..len).filter(|&p| wrong[p]).map(|p| start + p + 1));
-            }
-            for row in &block {
-                out.extend_from_slice(row);
-            }
+            Err(fec::Error::TooManyErrors { block }) => Err(Error::Unrecoverable(format!(
+                "block {} has too many damaged lines to correct",
+                block + 1
+            ))),
+            Err(fec::Error::BadLayout) => format_err("bad line layout"),
         }
-        out.truncate(h.bytes);
-        Ok((out, report))
     }
 }
 
@@ -622,42 +556,20 @@ pub fn encode(header: &Header, payload: &[u8]) -> String {
     s.push('\n');
     s.push_str(&header.render());
     s.push('\n');
-    let mut index = 0;
-    let mut cache: HashMap<(usize, usize), Vec<u8>> = HashMap::new();
-    for b in 0..header.blocks() {
-        let (_, k) = header.block(b);
-        let rows: Vec<Line> = (0..k)
-            .map(|j| {
-                let mut row = [0u8; LINE_BYTES];
-                let off = (b * header.block_data + j) * LINE_BYTES;
-                let end = (off + LINE_BYTES).min(payload.len());
-                row[..end - off].copy_from_slice(&payload[off..end]);
-                row
-            })
-            .collect();
-        let xs: Vec<u8> = (0..k as u8).collect();
-        for row in &rows {
-            s.push_str(&header.render_line(index, row));
-            s.push('\n');
-            index += 1;
-        }
-        for j in 0..header.block_parity {
-            let x = k + j;
-            let basis = cache
-                .entry((k, x))
-                .or_insert_with(|| lagrange_at(&xs, x as u8));
-            let mut row = [0u8; LINE_BYTES];
-            for (c, out) in row.iter_mut().enumerate() {
-                let col: Vec<u8> = rows.iter().map(|r| r[c]).collect();
-                *out = dot(&col, basis);
-            }
-            s.push_str(&header.render_line(index, &row));
-            s.push('\n');
-            index += 1;
-        }
-        if b + 1 < header.blocks() {
+    let lines = Zeroizing::new(
+        fec::encode(payload, header.block_data, header.block_parity)
+            .expect("a validated header has a valid layout"),
+    );
+    let per = header.block_data + header.block_parity;
+    for index in 0..header.total_lines() {
+        let mut row = [0u8; LINE_BYTES];
+        row.copy_from_slice(&lines[index * LINE_BYTES..(index + 1) * LINE_BYTES]);
+        if index > 0 && index % per == 0 {
             s.push('\n');
         }
+        s.push_str(&header.render_line(index, &row));
+        s.push('\n');
+        row.zeroize();
     }
     s.push_str(&header.render());
     s.push('\n');
