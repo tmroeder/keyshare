@@ -17,28 +17,11 @@
   distribution and every test.)
 -/
 import CodeProofs.Security
+import KeyshareSpec.Defs
 
-open Aeneas Aeneas.Std Keyshare
+open Aeneas Aeneas.Std Keyshare KeyshareSpec
 
 namespace KeyshareCode
-
-/-- A probability distribution on a finite type. -/
-structure Dist (X : Type) [Fintype X] where
-  w : X → ℝ
-  nonneg : ∀ x, 0 ≤ w x
-  sum_one : ∑ x, w x = 1
-
-variable {X : Type} [Fintype X]
-
-/-- The probability that test `T` accepts, under `ν`. -/
-def Dist.prob (ν : Dist X) (T : X → Bool) : ℝ := ∑ x, if T x then ν.w x else 0
-
-/-- The probability that `T` accepts on uniform input. -/
-noncomputable def uprob (T : X → Bool) : ℝ :=
-  ((Finset.univ.filter (fun x => T x = true)).card : ℝ) / Fintype.card X
-
-/-- The advantage of test `T` in telling `ν` from uniform. -/
-noncomputable def Dist.adv (ν : Dist X) (T : X → Bool) : ℝ := |ν.prob T - uprob T|
 
 /-- Perfect secrecy, for a test on the view: under uniform randomness, the
 test accepts equally often whatever the secret. -/
@@ -65,7 +48,7 @@ generator's output `μ` and any test `D` on views, `D` tells secrets `s` and
 `s'` apart with advantage at most the sum of the advantages of `D ∘ view s`
 and `D ∘ view s'` against uniform. -/
 theorem distinguish_le {S R V : Type} [Fintype R] {view : S → R → V}
-    (h : PerfectlySecret view) (μ : Dist R) (D : V → Bool) (s s' : S) :
+    (h : PerfectlySecret view) (μ : ProbDist R) (D : V → Bool) (s s' : S) :
     |μ.prob (fun r => D (view s r)) - μ.prob (fun r => D (view s' r))| ≤
       μ.adv (fun r => D (view s r)) + μ.adv (fun r => D (view s' r)) := by
   apply abs_sub_le_of_eq
@@ -79,7 +62,7 @@ with the same randomness, beyond the advantage of the two corresponding tests
 on the generator's output against uniform. So the view is computationally
 independent of the secret. -/
 theorem simulate_le {S R V : Type} [Fintype S] [Fintype R] {view : S → R → V}
-    (h : PerfectlySecret view) (ν : Dist (S × R)) (D : S → V → Bool) (s₀ : S) :
+    (h : PerfectlySecret view) (ν : ProbDist (S × R)) (D : S → V → Bool) (s₀ : S) :
     |ν.prob (fun p => D p.1 (view p.1 p.2)) - ν.prob (fun p => D p.1 (view s₀ p.2))| ≤
       ν.adv (fun p => D p.1 (view p.1 p.2)) + ν.adv (fun p => D p.1 (view s₀ p.2)) := by
   apply abs_sub_le_of_eq
@@ -97,7 +80,7 @@ theorem simulate_le {S R V : Type} [Fintype S] [Fintype R] {view : S → R → V
 the generator (its output is `ε`-close to uniform), then the coalition's view
 is `2ε`-close to one computed from a dummy secret. -/
 theorem simulate_le_stat {S R V : Type} [Fintype S] [Fintype R] {view : S → R → V}
-    (h : PerfectlySecret view) (ν : Dist (S × R)) (ε : ℝ)
+    (h : PerfectlySecret view) (ν : ProbDist (S × R)) (ε : ℝ)
     (hε : ∀ T : S × R → Bool, ν.adv T ≤ ε) (D : S → V → Bool) (s₀ : S) :
     |ν.prob (fun p => D p.1 (view p.1 p.2)) - ν.prob (fun p => D p.1 (view s₀ p.2))| ≤ 2 * ε := by
   have := simulate_le h ν D s₀
@@ -112,7 +95,7 @@ dummy secret is no easier than telling the generator from uniform with one of
 two tests that run the extracted `share_at`. -/
 theorem share_at_vs_rng (L : Nat) (m : Usize) (xs : List U8) (hL : L ≤ Usize.max)
     (hLm : L * m.val ≤ Usize.max) (hx : ∀ x ∈ xs, x ≠ 0#u8) (hm : xs.length ≤ m.val)
-    (ν : Dist (List.Vector U8 L × List.Vector U8 (L * m.val)))
+    (ν : ProbDist (List.Vector U8 L × List.Vector U8 (L * m.val)))
     (D : List.Vector U8 L → List (List U8) → Bool) (s₀ : List.Vector U8 L) :
     |ν.prob (fun p => D p.1 (codeView L m xs hL hLm p.1 p.2)) -
         ν.prob (fun p => D p.1 (codeView L m xs hL hLm s₀ p.2))| ≤
@@ -125,7 +108,7 @@ coalition missing any XOR share, with the secret and the random shares drawn
 jointly from `ν`. -/
 theorem last_share_vs_rng (L count : Nat) (cs : List Nat) (i : Nat) (hi : i ≤ count)
     (hmiss : i ∉ cs) (hL : L ≤ Usize.max) (hR : count * L ≤ Usize.max)
-    (ν : Dist (List.Vector U8 L × List.Vector U8 (count * L)))
+    (ν : ProbDist (List.Vector U8 L × List.Vector U8 (count * L)))
     (D : List.Vector U8 L → List (List U8) → Bool) (s₀ : List.Vector U8 L) :
     |ν.prob (fun p => D p.1 (codeXorView L count cs hL hR p.1 p.2)) -
         ν.prob (fun p => D p.1 (codeXorView L count cs hL hR s₀ p.2))| ≤
@@ -137,7 +120,7 @@ theorem last_share_vs_rng (L count : Nat) (cs : List Nat) (i : Nat) (hi : i ≤ 
 `2ε`-close to those of a dummy secret. -/
 theorem share_at_vs_rng_stat (L : Nat) (m : Usize) (xs : List U8) (hL : L ≤ Usize.max)
     (hLm : L * m.val ≤ Usize.max) (hx : ∀ x ∈ xs, x ≠ 0#u8) (hm : xs.length ≤ m.val)
-    (ν : Dist (List.Vector U8 L × List.Vector U8 (L * m.val))) (ε : ℝ)
+    (ν : ProbDist (List.Vector U8 L × List.Vector U8 (L * m.val))) (ε : ℝ)
     (hε : ∀ T, ν.adv T ≤ ε) (D : List.Vector U8 L → List (List U8) → Bool)
     (s₀ : List.Vector U8 L) :
     |ν.prob (fun p => D p.1 (codeView L m xs hL hLm p.1 p.2)) -
@@ -147,7 +130,7 @@ theorem share_at_vs_rng_stat (L : Nat) (m : Usize) (xs : List U8) (hL : L ≤ Us
 /-- Statistical form for XOR sharing. -/
 theorem last_share_vs_rng_stat (L count : Nat) (cs : List Nat) (i : Nat) (hi : i ≤ count)
     (hmiss : i ∉ cs) (hL : L ≤ Usize.max) (hR : count * L ≤ Usize.max)
-    (ν : Dist (List.Vector U8 L × List.Vector U8 (count * L))) (ε : ℝ)
+    (ν : ProbDist (List.Vector U8 L × List.Vector U8 (count * L))) (ε : ℝ)
     (hε : ∀ T, ν.adv T ≤ ε) (D : List.Vector U8 L → List (List U8) → Bool)
     (s₀ : List.Vector U8 L) :
     |ν.prob (fun p => D p.1 (codeXorView L count cs hL hR p.1 p.2)) -

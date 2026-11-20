@@ -65,6 +65,28 @@ assumption), file formats, I/O and the CLI.
 
 ## aeneas: proofs about the code
 
+**To review: `aeneas/KeyshareSpec.lean` and `aeneas/KeyshareSpec/Defs.lean`
+(about 300 lines together).** They state what the Rust sharing code does,
+in terms of the translated functions `split_shamir`, `split_xor` and
+`combine` themselves:
+
+| Theorem | Says |
+|---|---|
+| `split_shamir_shape`, `split_xor_shape` | with valid parameters, `n` shares with the documented headers and lengths; otherwise an error; never a panic |
+| `shamir_round_trip` | any `t` or more distinct shares, in any order, combine to exactly the secret (threshold given or unknown) |
+| `shamir_corrupted` | with at most (k − t)/2 of k shares altered after the header, any secret `combine` returns is the right one |
+| `shamir_secrecy`, `xor_secrecy` | fewer than `t` shares (XOR: any set missing a share) have the same distribution of views for every secret, with uniform randomness |
+| `shamir_secrecy_rng`, `xor_secrecy_rng` | with a real generator, telling real shares from a dummy secret's is no easier than telling the generator from uniform |
+
+The file ends with a check that fails the build if any of these theorems
+depends on `sorry` or on an axiom beyond Lean's standard three and the
+GF(2^8) `native_decide` checks. The proofs behind them are in
+`CodeProofs/Split.lean` (the share layout), `CodeProofs/Combine.lean`
+(header and length checks, duplicate points, the fast path, and
+Berlekamp–Welch decoding), and `CodeProofs/Top.lean`.
+
+The rest of this section describes the building blocks.
+
 `../core` (the `keyshare-core` crate) holds all the arithmetic: GF(2^8),
 polynomials, Berlekamp–Welch, and the Shamir and XOR share computations. It
 has no dependencies and is written in the subset of Rust that Aeneas
@@ -111,10 +133,10 @@ theorem: there is no cost model.
 What the secrecy theorems still assume, outside the proofs:
 * **The generator.** That `/dev/urandom` is indistinguishable from uniform,
   or for the perfect-secrecy statements, that it is uniform.
-* **The main crate's glue.** `split_shamir` calls `share_at` for
-  x = 1, …, n (non-zero, since n ≤ 255) and prefixes a header, and
-  `split_xor` hands out the random rows and `last_share`'s output. That
-  code is short and tested, but not translated or proved.
+* **The main crate's glue.** Now only reading `/dev/urandom` into the
+  randomness buffer, wrapping the shares and translating errors
+  (`src/sharing.rs`); splitting, the share layout and combining moved into
+  `core/src/sharing.rs` and are proved (`KeyshareSpec.lean`).
 * The Aeneas translation, the `native_decide` checks, and what the model
   can't see: timing and memory.
 

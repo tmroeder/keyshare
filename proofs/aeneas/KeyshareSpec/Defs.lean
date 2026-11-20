@@ -1,0 +1,104 @@
+/-
+  # Definitions used by the statements in `KeyshareSpec.lean`
+
+  Everything here is short and is meant to be read together with
+  `KeyshareSpec.lean`. The functions named `keyshare_core.sharing.*` are the
+  Rust functions of `core/src/sharing.rs`, translated to Lean by Aeneas
+  (`KeyshareCore/Funs.lean`, generated, not edited).
+
+  Reading guide for the Aeneas types:
+  * `U8`, `Usize`: Rust's `u8` and `usize`; `x.val` is the value as a natural
+    number. `Usize.max` is `2^64 - 1` on the 64-bit targets keyshare runs on.
+  * `Slice U8`: a Rust `&[u8]`. `s.val` is its list of bytes, `s.length` the
+    length.
+  * `alloc.vec.Vec U8`: a Rust `Vec<u8>`; `v.val` is its list of bytes.
+  * `Result α`: the result of running a Rust function: `ok v` if it returns
+    `v`; otherwise it panicked or did not terminate.
+  * `m ⦃ r => P r ⦄`: running `m` returns normally (no panic, terminates) and
+    the returned value `r` satisfies `P`.
+  * `core.result.Result.Ok` / `.Err`: Rust's `Result` variants.
+-/
+import Mathlib
+import KeyshareCore
+
+open Aeneas Aeneas.Std Result
+
+namespace KeyshareSpec
+
+/-! ## Shares as lists of bytes -/
+
+/-- A Rust `Vec<Vec<u8>>` (the shares `split_*` returns) as a list of byte lists. -/
+def shareList (v : alloc.vec.Vec (alloc.vec.Vec U8)) : List (List U8) := v.val.map (·.val)
+
+/-- The shares with indices `J` (counting from 0), in the order of `J`. -/
+def pick (shares : List (List U8)) (J : List Nat) : List (List U8) :=
+  J.map (fun j => shares.getD j [])
+
+/-- `combine` takes the shares one after another in `bytes`, with their
+lengths in `lens`. -/
+def Encodes (bytes : Slice U8) (lens : Slice Usize) (shares : List (List U8)) : Prop :=
+  bytes.val = shares.flatten ∧ lens.val.map (·.val) = shares.map List.length
+
+/-- The number of positions where two lists of shares differ. -/
+def changed (a b : List (List U8)) : Nat :=
+  (List.range a.length).countP (fun q => a.getD q [] != b.getD q [])
+
+/-- The share list a call to `split_*` returned, or `[]` if it returned an
+error or failed. -/
+def splitOutput (r : Result (core.result.Result (alloc.vec.Vec (alloc.vec.Vec U8))
+    keyshare_core.sharing.Error)) : List (List U8) :=
+  match r.match with
+  | .ok (.Ok shares) => shareList shares
+  | _ => []
+
+/-- A byte vector as the slice the Rust code takes (`L` bytes, `L ≤ Usize.max`). -/
+def toSlice {L : Nat} (v : List.Vector U8 L) (h : L ≤ Usize.max) : Slice U8 :=
+  Slice.from v.toList (by simpa using h)
+
+/-! ## What a coalition sees -/
+
+/-- **The view of the holders of shares `J`** when `secret` is split into `n`
+Shamir shares with threshold `t`, using the coefficient bytes `coeffs`: the
+shares with indices in `J`, exactly as `split_shamir` returns them. -/
+def shamirView (L : Nat) (t n : Usize) (J : List Nat) (hL : L ≤ Usize.max)
+    (hC : L * (t.val - 1) ≤ Usize.max)
+    (secret : List.Vector U8 L) (coeffs : List.Vector U8 (L * (t.val - 1))) : List (List U8) :=
+  pick (splitOutput (keyshare_core.sharing.split_shamir (toSlice secret hL) (toSlice coeffs hC) t n)) J
+
+/-- **The view of the holders of XOR shares `J`** when `secret` is split into
+`n` XOR shares using the random bytes `randoms`. -/
+def xorView (L : Nat) (n : Usize) (J : List Nat) (hL : L ≤ Usize.max)
+    (hR : (n.val - 1) * L ≤ Usize.max)
+    (secret : List.Vector U8 L) (randoms : List.Vector U8 ((n.val - 1) * L)) : List (List U8) :=
+  pick (splitOutput (keyshare_core.sharing.split_xor (toSlice secret hL) (toSlice randoms hR) n)) J
+
+/-- How many choices of the randomness `r` give the view `v` for secret `s`.
+With uniformly random `r`, the probability of seeing `v` is this count
+divided by the number of possible `r`. -/
+noncomputable def count {S R V : Type} [Fintype R] [DecidableEq V] (view : S → R → V)
+    (s : S) (v : V) : Nat :=
+  (Finset.univ.filter (fun r => view s r = v)).card
+
+/-! ## Probability, for a real random number generator -/
+
+/-- A probability distribution on a finite type: non-negative weights that
+sum to 1. -/
+structure ProbDist (X : Type) [Fintype X] where
+  w : X → ℝ
+  nonneg : ∀ x, 0 ≤ w x
+  sum_one : ∑ x, w x = 1
+
+variable {X : Type} [Fintype X]
+
+/-- The probability that the test `T` accepts, under `ν`. -/
+def ProbDist.prob (ν : ProbDist X) (T : X → Bool) : ℝ := ∑ x, if T x then ν.w x else 0
+
+/-- The probability that `T` accepts on uniformly random input. -/
+noncomputable def uprob (T : X → Bool) : ℝ :=
+  ((Finset.univ.filter (fun x => T x = true)).card : ℝ) / Fintype.card X
+
+/-- The advantage of the test `T` in telling `ν` from uniform. A generator is
+good if every efficient test has small advantage. -/
+noncomputable def ProbDist.adv (ν : ProbDist X) (T : X → Bool) : ℝ := |ν.prob T - uprob T|
+
+end KeyshareSpec

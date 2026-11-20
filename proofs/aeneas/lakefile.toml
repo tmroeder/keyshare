@@ -4,7 +4,7 @@
 # to Lean in KeyshareCore/. The toolchain and the Aeneas revision must match
 # (Aeneas pins its Lean version in backends/lean/lean-toolchain).
 name = "keyshare-code-proofs"
-defaultTargets = ["KeyshareCore", "CodeProofs", "Security"]
+defaultTargets = ["KeyshareCore", "CodeProofs", "Security", "KeyshareSpec"]
 
 [[require]]
 name = "aeneas"
@@ -38,3 +38,8 @@ name = "GFCheck"
 # distribution statement (uses Mathlib's finite sets).
 [[lean_lib]]
 name = "Security"
+
+# The statements to review: what the sharing code is proved to do
+# (KeyshareSpec.lean, with the definitions it uses in KeyshareSpec/Defs.lean).
+[[lean_lib]]
+name = "KeyshareSpec"
