@@ -1006,4 +1006,207 @@ theorem words_spec (line : Slice U8) (h : 2 * line.val.length + 2 ≤ Usize.max)
     have hcv : ¬ cur.val > 0 := by scalar_tac
     simp [hcv]
 
+/-! ### Checksums -/
+
+section
+variable {H : Type} (inst : keyshare_core.text.Hash H) (hash : H)
+
+/-- SHA-512 never fails and returns 64 bytes. -/
+def HashOk : Prop := ∀ m, inst.sha512 hash m ⦃ d => d.val.length = 64 ⦄
+
+theorem check20_spec (hh : HashOk inst hash) (msg : Slice U8) :
+    keyshare_core.text.check20 inst hash msg ⦃ c => c.val < 2 ^ 20 ⦄ := by
+  unfold keyshare_core.text.check20
+  obtain ⟨d, hd, hdl⟩ := spec_ok (hh msg)
+  rw [hd, Aeneas.Std.bind_ok]
+  have h0 : 0 < d.length := by simp [hdl]
+  have h1 : 1 < d.length := by simp [hdl]
+  have h2 : 2 < d.length := by simp [hdl]
+  step as ⟨a, ha⟩
+  step as ⟨a1, ha1⟩
+  step with UScalar.ShiftLeft_IScalar_spec a1 12#i32 (UScalar.size .U32) (by simp) (by simp) rfl
+    as ⟨a2, ha2, _⟩
+  step as ⟨b, hb⟩
+  step as ⟨b1, hb1⟩
+  step with UScalar.ShiftLeft_IScalar_spec b1 4#i32 (UScalar.size .U32) (by simp) (by simp) rfl
+    as ⟨b2, hb2, _⟩
+  step as ⟨ab, hab, _⟩
+  step as ⟨c, hc⟩
+  step as ⟨c1, hc1⟩
+  step with UScalar.ShiftRight_IScalar_spec c1 4#i32 (by simp) (by simp) as ⟨c2, hc2, _⟩
+  simp only [WP.spec_ok, UScalar.val_or]
+  have ha1v : a1.val < 256 := by rw [ha1]; simp; have := a.hBounds; simp at this; omega
+  have hb1v : b1.val < 256 := by rw [hb1]; simp; have := b.hBounds; simp at this; omega
+  have hc1v : c1.val < 256 := by rw [hc1]; simp; have := c.hBounds; simp at this; omega
+  have hA : a2.val < 2 ^ 20 := by
+    rw [ha2]; simp [UScalar.size_UScalarTyU32, U32_size, Nat.shiftLeft_eq]; omega
+  have hB : b2.val < 2 ^ 20 := by
+    rw [hb2]; simp [UScalar.size_UScalarTyU32, U32_size, Nat.shiftLeft_eq]; omega
+  have hC : c2.val < 2 ^ 20 := by
+    rw [hc2]; simp [Nat.shiftRight_eq_div_pow]; omega
+  have hAB : ab.val < 2 ^ 20 := by
+    rw [hab]; simp only [UScalar.val_or]; exact Nat.or_lt_two_pow hA hB
+  exact Nat.or_lt_two_pow hAB hC
+
+theorem line_check_spec (hh : HashOk inst hash) (h : keyshare_core.text.Header) (index : Usize)
+    (line : Slice U8) (hid : h.id.val.length ≤ 100) (hl : line.val.length ≤ 100) :
+    keyshare_core.text.line_check inst hash h index line ⦃ c => c.val < 2 ^ 20 ⦄ := by
+  unfold keyshare_core.text.line_check
+  step as ⟨sl, hsl⟩
+  step with t_from_bytes_spec as ⟨m0, hm0⟩
+  have hm0l : m0.val.length = 17 := by rw [hm0, hsl, Array.val_to_slice, Array.make_val]; rfl
+  step with t_append_spec m0 (alloc.vec.Vec.deref h.id) (by simp [deref_val, hm0l]; scalar_tac)
+    as ⟨m1, hm1⟩
+  have hm1l : m1.val.length ≤ 117 := by rw [hm1]; simp [deref_val, hm0l]; omega
+  have hpush2 : (if h.share then (do
+      let msg3 ← alloc.vec.Vec.push m1 83#u8
+      alloc.vec.Vec.push msg3 h.x) else (do
+      let msg3 ← alloc.vec.Vec.push m1 67#u8
+      alloc.vec.Vec.push msg3 0#u8)) ⦃ m2 => m2.val.length = m1.val.length + 2 ⦄ := by
+    have : m1.val.length + 2 < Usize.max := by scalar_tac
+    split
+    · step as ⟨a, ha⟩
+      have : a.val.length < Usize.max := by rw [ha]; simp; omega
+      step as ⟨b, hb⟩
+      rw [hb, ha]; simp
+    · step as ⟨a, ha⟩
+      have : a.val.length < Usize.max := by rw [ha]; simp; omega
+      step as ⟨b, hb⟩
+      rw [hb, ha]; simp
+  step with hpush2 as ⟨m2, hm2⟩
+  step as ⟨i, hi⟩
+  step with UScalar.ShiftRight_IScalar_spec i 24#i32 (by simp) (by simp) as ⟨i1, _, _⟩
+  step as ⟨i2, _⟩
+  have : m2.val.length < Usize.max := by scalar_tac
+  step as ⟨m3, hm3⟩
+  step with UScalar.ShiftRight_IScalar_spec i 16#i32 (by simp) (by simp) as ⟨i3, _, _⟩
+  step as ⟨i4, _⟩
+  have : m3.val.length < Usize.max := by rw [hm3]; simp; scalar_tac
+  step as ⟨m4, hm4⟩
+  step with UScalar.ShiftRight_IScalar_spec i 8#i32 (by simp) (by simp) as ⟨i5, _, _⟩
+  step as ⟨i6, _⟩
+  have : m4.val.length < Usize.max := by rw [hm4, hm3]; simp; scalar_tac
+  step as ⟨m5, hm5⟩
+  step as ⟨i7, _⟩
+  have : m5.val.length < Usize.max := by rw [hm5, hm4, hm3]; simp; scalar_tac
+  step as ⟨m6, hm6⟩
+  step with t_append_spec m6 line (by rw [hm6, hm5, hm4, hm3]; simp; scalar_tac) as ⟨m7, hm7⟩
+  step with check20_spec inst hash hh as ⟨c, hc⟩
+  exact hc
+
+theorem pad_loop_spec (width : Usize) (out : alloc.vec.Vec U8) (i : Usize)
+    (ho : out.val.length + (width.val - i.val) ≤ Usize.max) :
+    keyshare_core.text.render_line_loop0 width out i ⦃ r =>
+      r.val = out.val ++ List.replicate (width.val - i.val) 32#u8 ⦄ := by
+  unfold keyshare_core.text.render_line_loop0
+  if h : i < width then
+    simp only [h, ite_true]
+    have : out.val.length < Usize.max := by scalar_tac
+    step as ⟨o1, ho1⟩
+    step as ⟨i1, hi1⟩
+    step with pad_loop_spec width o1 i1 (by rw [ho1]; simp; scalar_tac) as ⟨r, hr⟩
+    rw [hr, ho1, hi1, List.append_assoc]
+    congr 1
+    rw [show width.val - i.val = (width.val - (i.val + 1)) + 1 by scalar_tac, List.replicate_succ]
+    rfl
+  else
+    simp only [h, ite_false, WP.spec_ok]
+    have : width.val - i.val = 0 := by scalar_tac
+    simp [this]
+termination_by width.val - i.val
+decreasing_by all_goals scalar_tac
+
+/-- The characters in groups of 4, each group preceded by a space. -/
+def grpL (cs : List U8) (j : Nat) : List U8 :=
+  (List.range' j (cs.length - j)).flatMap (fun j => (if j % 4 = 0 then [32#u8] else []) ++ [cs.getD j 0#u8])
+
+theorem groups_loop_spec (out chars : alloc.vec.Vec U8) (j : Usize) (hj : j.val ≤ chars.val.length)
+    (ho : out.val.length + 2 * (chars.val.length - j.val) ≤ Usize.max) :
+    keyshare_core.text.render_line_loop1 out chars j ⦃ r => r.val = out.val ++ grpL chars.val j.val ⦄ := by
+  unfold keyshare_core.text.render_line_loop1
+  if h : j < alloc.vec.Vec.len chars then
+    simp only [h, ite_true]
+    have hjl : j.val < chars.val.length := by simp at h; scalar_tac
+    step as ⟨m, hm⟩
+    have hstep : (if m = 0#usize then alloc.vec.Vec.push out 32#u8 else ok out) ⦃ o1 =>
+        o1.val = out.val ++ (if j.val % 4 = 0 then [32#u8] else []) ⦄ := by
+      split
+      · rename_i hm0
+        have : j.val % 4 = 0 := by have := congrArg UScalar.val hm0; simp at this; omega
+        have : out.val.length < Usize.max := by omega
+        step as ⟨o1, ho1⟩
+        simp [ho1, *]
+      · rename_i hm0
+        have : j.val % 4 ≠ 0 := by intro h'; apply hm0; apply UScalar.eq_of_val_eq; simp; omega
+        simp [this]
+    step with hstep as ⟨o1, ho1⟩
+    step as ⟨c, hc⟩
+    have : o1.val.length < Usize.max := by rw [ho1]; split <;> simp <;> omega
+    step as ⟨o2, ho2⟩
+    step as ⟨j1, hj1⟩
+    step with groups_loop_spec o2 chars j1 (by omega) (by rw [ho2, ho1]; split <;> simp <;> omega)
+      as ⟨r, hr⟩
+    rw [hr, ho2, ho1, hj1]
+    unfold grpL
+    rw [show chars.val.length - j.val = (chars.val.length - (j.val + 1)) + 1 by omega, List.range'_succ,
+      List.flatMap_cons]
+    rw [hc, List.getD_eq_getElem _ _ hjl]
+    simp
+  else
+    simp only [h, ite_false, WP.spec_ok]
+    have : chars.val.length - j.val = 0 := by simp at h; scalar_tac
+    simp [grpL, this]
+termination_by chars.val.length - j.val
+decreasing_by all_goals scalar_tac
+
+/-- A rendered numbered line: padding, the number, the characters in groups,
+two spaces, the checksum characters. -/
+def lineL (total index : Nat) (line : List U8) (c : Nat) : List U8 :=
+  List.replicate ((decL total).length - (decL (index + 1)).length) 32#u8 ++ decL (index + 1) ++ [32#u8] ++
+    grpL (b32L line) 0 ++ [32#u8, 32#u8] ++ enc20L c
+
+theorem render_line_spec (hh : HashOk inst hash) (h : keyshare_core.text.Header) (index : Usize)
+    (line : Slice U8) (hk : 0 < h.k.val) (hkp : h.k.val + h.p.val ≤ 255)
+    (hsz : 256 * (h.bytes.val + 20) ≤ Usize.max)
+    (htot : KeyshareSpec.totalLines h.bytes.val h.k.val h.p.val < 10 ^ 11)
+    (hi : index.val < KeyshareSpec.totalLines h.bytes.val h.k.val h.p.val)
+    (hl : line.val.length = 20) (hid : h.id.val.length ≤ 100) :
+    keyshare_core.text.render_line inst hash h index line ⦃ r =>
+      ∃ c : U32, keyshare_core.text.line_check inst hash h index line = ok c ∧ c.val < 2 ^ 20 ∧
+        r.val = lineL (KeyshareSpec.totalLines h.bytes.val h.k.val h.p.val) index.val line.val c.val ⦄ := by
+  unfold keyshare_core.text.render_line
+  step with total_lines_spec h.bytes h.k h.p hsz hk (by omega) as ⟨tot, htotv⟩
+  step with decimal_spec tot (by rw [htotv]; omega) as ⟨v, hv⟩
+  step with UScalar.add_spec (x := index) (y := 1#usize) (by scalar_tac) as ⟨i1, hi1⟩
+  step with decimal_spec i1 (by rw [hi1]; simp; omega) as ⟨num, hnum⟩
+  have hnl : num.val.length ≤ 12 := by rw [hnum]; exact decL_length _ 12 (by norm_num) (by rw [hi1]; simp; omega)
+  have hvl : v.val.length ≤ 12 := by rw [hv]; exact decL_length _ 12 (by norm_num) (by rw [htotv]; omega)
+  step with pad_loop_spec (alloc.vec.Vec.len v) (alloc.vec.Vec.new U8) (alloc.vec.Vec.len num)
+    (by simp; scalar_tac) as ⟨o, ho⟩
+  step with t_append_spec o (alloc.vec.Vec.deref num) (by rw [ho]; simp [deref_val]; scalar_tac)
+    as ⟨o1, ho1⟩
+  have : o1.val.length < Usize.max := by rw [ho1, ho]; simp [deref_val]; scalar_tac
+  step as ⟨o2, ho2⟩
+  step with b32_encode_spec line (by rw [hl]; scalar_tac) as ⟨chars, hchars⟩
+  have hcl : chars.val.length = 32 := by rw [hchars]; exact b32L_length 4 line.val (by omega)
+  step with groups_loop_spec o2 chars 0#usize (by simp) (by
+    rw [ho2, ho1, ho]; simp [deref_val, hcl]; scalar_tac) as ⟨o3, ho3⟩
+  have hgl : (grpL chars.val 0).length = 40 := by
+    rw [hchars]; unfold grpL; rw [b32L_length 4 line.val (by omega)]
+    simp [List.length_flatMap]; decide
+  have : o3.val.length < Usize.max := by simp [ho3, hgl, ho2, ho1, ho, deref_val]; scalar_tac
+  step as ⟨o4, ho4⟩
+  have : o4.val.length < Usize.max := by simp [ho4, ho3, hgl, ho2, ho1, ho, deref_val]; scalar_tac
+  step as ⟨o5, ho5⟩
+  obtain ⟨c, hcr, hcv⟩ := spec_ok (line_check_spec inst hash hh h index line hid (by omega))
+  rw [hcr, Aeneas.Std.bind_ok]
+  step with encode20_spec c as ⟨e, he⟩
+  step with t_append_spec o5 (alloc.vec.Vec.deref e) (by
+    simp [ho5, ho4, ho3, hgl, ho2, ho1, ho, deref_val, he, enc20L]; scalar_tac)
+    as ⟨r, hr⟩
+  refine ⟨hcv, ?_⟩
+  simp [hr, ho5, ho4, ho3, ho2, ho1, ho, deref_val, he, hnum, hchars, lineL, hv, htotv, hi1]
+
+end
+
 end KeyshareCode
