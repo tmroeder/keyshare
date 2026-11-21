@@ -1364,4 +1364,241 @@ theorem wordsM_lineL (total index : Nat) (line : List U8) (c : Nat) (hl : line.l
   have hc4 : (enc20L c).length = 4 := by simp [enc20L]
   simp [hc4, List.replicate_succ]
 
+/-! ### Parsing a rendered line -/
+
+theorem deref_val_any {α : Type} (l : alloc.vec.Vec α) : (alloc.vec.Vec.deref l).val = l.val := by
+  simp [alloc.vec.Vec.deref]
+
+theorem ln_loop0_stop (ws : Slice U8) (e : Usize) (he : 0 < e.val) (hl : e.val ≤ ws.val.length)
+    (hc : 48 ≤ (ws.val.getD (e.val - 1) 0#u8).val ∧ (ws.val.getD (e.val - 1) 0#u8).val ≤ 57) :
+    keyshare_core.text.line_number_loop0 ws e ⦃ r => r = e ⦄ := by
+  unfold keyshare_core.text.line_number_loop0
+  have h0 : e > 0#usize := by scalar_tac
+  simp only [h0, ite_true]
+  step as ⟨i, hi⟩
+  have hiv : ws.val.getD (e.val - 1) 0#u8 = ws.val[i.val]'(by simp at *; omega) := by
+    rw [List.getD_eq_getElem _ _ (by omega)]; simp [hi]
+  step as ⟨c, hcv⟩
+  have hc' : 48 ≤ c.val ∧ c.val ≤ 57 := by rw [hcv, ← hiv]; exact hc
+  have h58 : c ≠ 58#u8 := by intro h; rw [h] at hc'; simp at hc'
+  simp only [h58, ite_false]
+  step as ⟨c2, hc2⟩
+  have hc2' : 48 ≤ c2.val ∧ c2.val ≤ 57 := by rw [hc2, ← hiv]; exact hc
+  have h46 : c2 ≠ 46#u8 := by intro h; rw [h] at hc2'; simp at hc2'
+  simp [h46]
+
+theorem ln_loop1_spec (ws : Slice U8) (e : Usize) (digits : Bool) (i : Usize) (hi : i.val ≤ e.val)
+    (he : e.val ≤ ws.val.length) (hd : ∀ j, i.val ≤ j → j < e.val →
+      48 ≤ (ws.val.getD j 0#u8).val ∧ (ws.val.getD j 0#u8).val ≤ 57) :
+    keyshare_core.text.line_number_loop1 ws e digits i ⦃ r => r = digits ⦄ := by
+  unfold keyshare_core.text.line_number_loop1
+  if h : i < e then
+    simp only [h, ite_true]
+    have hie : i.val < e.val := by scalar_tac
+    step as ⟨c, hc⟩
+    have hcd := hd i.val le_rfl hie
+    rw [List.getD_eq_getElem _ _ (by omega), ← hc] at hcd
+    have h1 : ¬ c < 48#u8 := by scalar_tac
+    have h2 : ¬ c > 57#u8 := by scalar_tac
+    simp only [h1, h2, ite_false, Aeneas.Std.bind_ok]
+    step as ⟨i2, hi2⟩
+    step with ln_loop1_spec ws e digits i2 (by omega) he (fun j h1 h2 => hd j (by omega) h2) as ⟨r, hr⟩
+    exact hr
+  else
+    simp [h]
+termination_by e.val - i.val
+decreasing_by all_goals scalar_tac
+
+theorem ln_loop2_spec (ws : Slice U8) (e : Usize) (d : alloc.vec.Vec U8) (i : Usize)
+    (hi : i.val ≤ e.val) (he : e.val ≤ ws.val.length) (hd : d.val = ws.val.take i.val) :
+    keyshare_core.text.line_number_loop2 ws e d i ⦃ r => r.val = ws.val.take e.val ⦄ := by
+  unfold keyshare_core.text.line_number_loop2
+  if h : i < e then
+    simp only [h, ite_true]
+    have hie : i.val < e.val := by scalar_tac
+    step as ⟨c, hc⟩
+    have : d.val.length < Usize.max := by rw [hd]; simp; scalar_tac
+    step as ⟨d1, hd1⟩
+    step as ⟨i2, hi2⟩
+    step with ln_loop2_spec ws e d1 i2 (by omega) he (by
+      rw [hd1, hd, hi2, List.take_add_one, List.getElem?_eq_getElem (by omega), hc]; rfl) as ⟨r, hr⟩
+    exact hr
+  else
+    simp only [h, ite_false, WP.spec_ok]
+    have : i.val = e.val := by scalar_tac
+    rw [hd, this]
+termination_by e.val - i.val
+decreasing_by all_goals scalar_tac
+
+/-- The number of a rendered line is read back. -/
+theorem line_number_spec (ws : Slice U8) (lens : Slice Usize) (n : Nat) (rest : List U8)
+    (hws : ws.val = decL n ++ rest) (hl0 : lens.val.length ≥ 2)
+    (hl : (lens.val.getD 0 0#usize).val = (decL n).length)
+    (hn : n < 10 ^ 12) (hmax : n + 9 ≤ Usize.max) :
+    keyshare_core.text.line_number ws lens ⦃ r =>
+      (∃ w : Usize, r.1 = some w ∧ w.val = n) ∧ r.2.val = (decL n).length ⦄ := by
+  unfold keyshare_core.text.line_number
+  have hlen2 : ¬ Slice.len lens < 2#usize := by simp; omega
+  simp only [hlen2, ite_false]
+  have hdl := decL_length n 12 (by norm_num) hn
+  have hne := decL_ne_nil n
+  have hpos : 0 < (decL n).length := List.length_pos_iff.mpr hne
+  have : 0 < lens.length := by simp; omega
+  step as ⟨e, he⟩
+  have hev : e.val = (decL n).length := by
+    rw [he, ← hl, List.getD_eq_getElem _ _ (by omega)]
+  have hdig : ∀ j, j < (decL n).length → 48 ≤ (ws.val.getD j 0#u8).val ∧ (ws.val.getD j 0#u8).val ≤ 57 := by
+    intro j hj
+    rw [hws, List.getD_eq_getElem _ _ (by simp; omega), List.getElem_append_left hj]
+    exact decL_digits n _ (List.getElem_mem _)
+  step with ln_loop0_stop ws e (by omega) (by rw [hws, hev]; simp) (by rw [hev]; exact hdig _ (by omega))
+    as ⟨e1, he1⟩
+  subst e1
+  have he0 : ¬ e = 0#usize := by
+    intro h
+    have h' : e.val = 0 := by rw [h]; rfl
+    omega
+  simp only [he0, ite_false]
+  step with ln_loop1_spec ws e true 0#usize (by simp) (by rw [hws, hev]; simp)
+    (fun j _ h2 => hdig j (by omega)) as ⟨dg, hdg⟩
+  subst dg
+  simp only [ite_true]
+  step with ln_loop2_spec ws e (alloc.vec.Vec.new U8) 0#usize (by simp) (by rw [hws, hev]; simp)
+    (by simp) as ⟨d, hd⟩
+  step with parse_decimal_decL (alloc.vec.Vec.deref d) n hn hmax (by
+    rw [deref_val, hd, hws, hev, List.take_left' rfl]) as ⟨o, w, ho, hw⟩
+  step as ⟨i1, hi1⟩
+  refine ⟨⟨w, ho, hw⟩, ?_⟩
+  rw [hi1, ← hev, he]
+
+theorem strip_loop_spec (ws : Slice U8) (chars : alloc.vec.Vec U8) (i : Usize)
+    (hi : i.val ≤ ws.val.length) (hc : chars.val.length + (ws.val.length - i.val) ≤ Usize.max) :
+    keyshare_core.text.strip_hyphens_loop ws chars i ⦃ r =>
+      r.val = chars.val ++ (ws.val.drop i.val).filter (fun c => c != 45#u8) ⦄ := by
+  unfold keyshare_core.text.strip_hyphens_loop
+  if h : i < Slice.len ws then
+    simp only [h, ite_true]
+    have hil : i.val < ws.val.length := by simp at h; scalar_tac
+    step as ⟨c, hcv⟩
+    have hdrop : ws.val.drop i.val = c :: ws.val.drop (i.val + 1) := by
+      rw [List.drop_eq_getElem_cons hil, hcv]
+    have hstep : (if c != 45#u8 then alloc.vec.Vec.push chars c else ok chars) ⦃ c1 =>
+        c1.val = chars.val ++ (if c != 45#u8 then [c] else []) ⦄ := by
+      split
+      · have : chars.val.length < Usize.max := by omega
+        step as ⟨c1, hc1⟩
+        rename_i hne
+        simp [hc1, hne]
+      · rename_i hne
+        simp [hne]
+    step with hstep as ⟨c1, hc1⟩
+    step as ⟨i3, hi3⟩
+    step with strip_loop_spec ws c1 i3 (by omega) (by rw [hc1]; split <;> simp <;> omega) as ⟨r, hr⟩
+    rw [hr, hc1, hi3, hdrop, List.filter_cons, List.append_assoc]
+    split <;> simp_all
+  else
+    simp only [h, ite_false, WP.spec_ok]
+    have : ws.val.length ≤ i.val := by simp at h; scalar_tac
+    simp [List.drop_eq_nil_of_le this]
+termination_by ws.val.length - i.val
+decreasing_by all_goals scalar_tac
+
+theorem slice_of_loop_spec (sl : Slice U8) (start len : Usize) (v : alloc.vec.Vec U8) (i : Usize)
+    (hi : i.val ≤ len.val) (hb : start.val + len.val ≤ sl.val.length)
+    (hv : v.val = (sl.val.drop start.val).take i.val) :
+    keyshare_core.text.slice_of_loop sl start len v i ⦃ r => r.val = (sl.val.drop start.val).take len.val ⦄ := by
+  unfold keyshare_core.text.slice_of_loop
+  if h : i < len then
+    simp only [h, ite_true]
+    have hil : i.val < len.val := by scalar_tac
+    have hbl : sl.val.length ≤ Usize.max := by scalar_tac
+    step as ⟨j, hj⟩
+    step as ⟨a, ha⟩
+    have : v.val.length < Usize.max := by rw [hv]; simp; omega
+    step as ⟨v1, hv1⟩
+    step as ⟨i3, hi3⟩
+    step with slice_of_loop_spec sl start len v1 i3 (by omega) hb (by
+      rw [hv1, hv, hi3, List.take_add_one]
+      congr 1
+      rw [List.getElem?_drop, List.getElem?_eq_getElem (by omega)]
+      simp [ha, hj]) as ⟨r, hr⟩
+    exact hr
+  else
+    simp only [h, ite_false, WP.spec_ok]
+    have : i.val = len.val := by scalar_tac
+    rw [hv, this]
+termination_by len.val - i.val
+decreasing_by all_goals scalar_tac
+
+theorem good_no_hyphen (c : U8) (h : 48 ≤ c.val) : (c != 45#u8) = true := by
+  simp only [bne_iff_ne, ne_eq]; intro h'; rw [h'] at h; simp at h
+
+theorem chr_ge48 (d : Nat) : 48 ≤ (chr d).val := by
+  have := chr_props ⟨d % 32, Nat.mod_lt _ (by norm_num)⟩
+  simp only [chr_mod] at this; exact this.2.2.2.2
+
+/-- **A rendered line parses back** to its number, its 20 bytes and its
+checksum. -/
+theorem parse_line_lineL (input : Slice U8) (total index : Nat) (line : List U8) (c : Nat)
+    (hl : line.length = 20) (hc : c < 2 ^ 20) (hidx : index + 1 < 10 ^ 12)
+    (hmax : index + 1 + 9 ≤ Usize.max) (hin : input.val = lineL total index line c)
+    (hsz : 2 * input.val.length + 2 ≤ Usize.max) :
+    keyshare_core.text.parse_line input ⦃ r => ∃ pl, r = some pl ∧
+      (∃ w : Usize, pl.number = some w ∧ w.val = index + 1) ∧ pl.line.val = line ∧ pl.check.val = c ⦄ := by
+  unfold keyshare_core.text.parse_line
+  have hwm := wordsM_lineL total index line c hl
+  rw [← hin] at hwm
+  step with words_spec input hsz as ⟨ws, lens, hws, hlens⟩
+  rw [hwm] at hws hlens
+  simp only at hws hlens
+  have hll : lens.val.length = 10 := by
+    have := congrArg List.length hlens; simp at this; omega
+  step as ⟨b, hb⟩
+  have hbf : b = false := by
+    have hne : lens.val ≠ [] := by intro h; rw [h] at hll; simp at hll
+    simpa [hne] using hb
+  simp only [hbf, Bool.false_eq_true, ite_false]
+  have hl0 : (lens.val.getD 0 0#usize).val = (decL (index + 1)).length := by
+    have := congrArg (fun l => l.getD 0 0) hlens
+    rw [List.getD_eq_getElem _ _ (by omega)]
+    rw [List.getD_eq_getElem _ _ (by simp; omega), List.getElem_map] at this
+    simpa using this
+  step with line_number_spec (alloc.vec.Vec.deref ws) (alloc.vec.Vec.deref lens) (index + 1)
+    (b32L line ++ enc20L c) (by rw [deref_val, hws, List.append_assoc]) (by rw [deref_val_any, hll]; omega)
+    (by rw [deref_val_any]; exact hl0) hidx hmax as ⟨num, skip, w, hw1, hw2, hskip⟩
+  have hgood : ∀ x ∈ b32L line ++ enc20L c, 48 ≤ x.val := by
+    intro x hx
+    rcases List.mem_append.mp hx with hx | hx
+    · obtain ⟨d, rfl⟩ := b32L_chr line x hx; exact chr_ge48 d
+    · obtain ⟨d, rfl⟩ := enc20L_chr c x hx; exact chr_ge48 d
+  have hcs : (b32L line).length = 32 := b32L_length 4 line (by omega)
+  have hel : (enc20L c).length = 4 := by simp [enc20L]
+  step with strip_loop_spec (alloc.vec.Vec.deref ws) (alloc.vec.Vec.new U8) skip
+    (by simp [deref_val, hws, hskip]) (by simp; scalar_tac) as ⟨chars, hchars⟩
+  have hcv : chars.val = b32L line ++ enc20L c := by
+    rw [hchars, deref_val, hws, hskip, List.append_assoc, List.drop_left' rfl]
+    simp only [alloc.vec.Vec.new, List.nil_append]
+    rw [List.filter_eq_self.mpr (fun x hx => good_no_hyphen x (hgood x hx))]
+    rfl
+  have h36 : ¬ (alloc.vec.Vec.len chars != 36#usize) = true := by
+    simp only [bne_iff_ne, ne_eq, Decidable.not_not]
+    apply UScalar.eq_of_val_eq; simp [hcv, hcs, hel]
+  simp only [h36, Bool.false_eq_true, ite_false]
+  step with slice_of_loop_spec (alloc.vec.Vec.deref chars) 0#usize 32#usize (alloc.vec.Vec.new U8)
+    0#usize (by simp) (by simp [deref_val, hcv, hcs, hel]) (by simp) as ⟨body, hbody⟩
+  step with slice_of_loop_spec (alloc.vec.Vec.deref chars) 32#usize 4#usize (alloc.vec.Vec.new U8)
+    0#usize (by simp) (by simp [deref_val, hcv, hcs, hel]) (by simp) as ⟨tail, htail⟩
+  have hbv : body.val = b32L line := by
+    rw [hbody, deref_val, hcv]; simp [List.take_left' hcs]
+  have htv : tail.val = enc20L c := by
+    rw [htail, deref_val, hcv]; simp [List.drop_left' hcs, List.take_of_length_le, hel]
+  step with b32_decode_b32L (alloc.vec.Vec.deref body) line (by rw [deref_val, hbv]) (by omega)
+    (by scalar_tac) as ⟨o, l, ho, hl'⟩
+  subst ho
+  simp only
+  step with decode20_enc20 (alloc.vec.Vec.deref tail) c hc (by rw [deref_val, htv]) as ⟨o1, cc, ho1, hcc⟩
+  subst ho1
+  simp only [WP.spec_ok]
+  exact ⟨_, rfl, ⟨w, hw1, hw2⟩, hl', hcc⟩
+
 end KeyshareCode
