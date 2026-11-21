@@ -3399,7 +3399,7 @@ def text.decimal (n : Std.Usize) : Result (alloc.vec.Vec Std.U8) := do
   text.decimal_loop1 rev1 (alloc.vec.Vec.new Std.U8) i3
 
 /-- [keyshare_core::text::parse_decimal]: loop 0:
-    Source: 'core/src/text.rs', lines 204:4-212:1
+    Source: 'core/src/text.rs', lines 204:4-215:1
     Visibility: public -/
 @[rust_loop]
 def text.parse_decimal_loop
@@ -3416,17 +3416,22 @@ def text.parse_decimal_loop
       if i2 > 57#u8
       then ok none
       else
-        let i3 ← v * 10#usize
-        let i4 ← i2 - 48#u8
-        let i5 ← lift (UScalar.cast .Usize i4)
-        let v1 ← i3 + i5
-        let i6 ← i + 1#usize
-        text.parse_decimal_loop s v1 i6
+        let i3 ← core.num.Usize.MAX - 9#usize
+        let i4 ← i3 / 10#usize
+        if v > i4
+        then ok none
+        else
+          let i5 ← v * 10#usize
+          let i6 ← i2 - 48#u8
+          let i7 ← lift (UScalar.cast .Usize i6)
+          let v1 ← i5 + i7
+          let i8 ← i + 1#usize
+          text.parse_decimal_loop s v1 i8
   else ok (some v)
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_decimal]:
-    Source: 'core/src/text.rs', lines 198:0-212:1
+    Source: 'core/src/text.rs', lines 198:0-215:1
     Visibility: public -/
 def text.parse_decimal (s : Slice Std.U8) : Result (Option Std.Usize) := do
   let b ← core.slice.Slice.is_empty s
@@ -3439,7 +3444,7 @@ def text.parse_decimal (s : Slice Std.U8) : Result (Option Std.Usize) := do
     else text.parse_decimal_loop s 0#usize 0#usize
 
 /-- [keyshare_core::text::same]: loop 0:
-    Source: 'core/src/text.rs', lines 381:4-388:1 -/
+    Source: 'core/src/text.rs', lines 384:4-391:1 -/
 @[rust_loop]
 def text.same_loop
   (a : Slice Std.U8) (b : Slice Std.U8) (i : Std.Usize) : Result Bool := do
@@ -3456,7 +3461,7 @@ def text.same_loop
 partial_fixpoint
 
 /-- [keyshare_core::text::same]:
-    Source: 'core/src/text.rs', lines 376:0-388:1 -/
+    Source: 'core/src/text.rs', lines 379:0-391:1 -/
 def text.same (a : Slice Std.U8) (b : Slice Std.U8) : Result Bool := do
   let i := Slice.len a
   let i1 := Slice.len b
@@ -3465,7 +3470,7 @@ def text.same (a : Slice Std.U8) (b : Slice Std.U8) : Result Bool := do
   else text.same_loop a b 0#usize
 
 /-- [keyshare_core::text::header_eq]:
-    Source: 'core/src/text.rs', lines 235:0-244:1
+    Source: 'core/src/text.rs', lines 238:0-247:1
     Visibility: public -/
 def text.header_eq (a : text.Header) (b : text.Header) : Result Bool := do
   if a.share = b.share
@@ -3493,7 +3498,7 @@ def text.header_eq (a : text.Header) (b : text.Header) : Result Bool := do
   else ok false
 
 /-- [keyshare_core::text::header_valid]:
-    Source: 'core/src/text.rs', lines 248:0-257:1
+    Source: 'core/src/text.rs', lines 251:0-260:1
     Visibility: public -/
 def text.header_valid (h : text.Header) : Result Bool := do
   let i := alloc.vec.Vec.len h.id
@@ -3529,7 +3534,7 @@ def text.header_valid (h : text.Header) : Result Bool := do
         else ok false
 
 /-- [keyshare_core::text::format_id]: loop 0:
-    Source: 'core/src/text.rs', lines 264:4-270:5
+    Source: 'core/src/text.rs', lines 267:4-273:5
     Visibility: public -/
 @[rust_loop]
 def text.format_id_loop
@@ -3551,14 +3556,14 @@ def text.format_id_loop
 partial_fixpoint
 
 /-- [keyshare_core::text::format_id]:
-    Source: 'core/src/text.rs', lines 260:0-272:1
+    Source: 'core/src/text.rs', lines 263:0-275:1
     Visibility: public -/
 def text.format_id (id : Slice Std.U8) : Result (alloc.vec.Vec Std.U8) := do
   let s ← text.b32_encode id
   text.format_id_loop s (alloc.vec.Vec.new Std.U8) 0#usize
 
 /-- [keyshare_core::text::canonical]:
-    Source: 'core/src/text.rs', lines 275:0-298:1
+    Source: 'core/src/text.rs', lines 278:0-301:1
     Visibility: public -/
 def text.canonical (h : text.Header) : Result (alloc.vec.Vec Std.U8) := do
   let s ←
@@ -3637,7 +3642,7 @@ def text.canonical (h : text.Header) : Result (alloc.vec.Vec Std.U8) := do
   text.append out8 s7
 
 /-- [keyshare_core::text::check20]:
-    Source: 'core/src/text.rs', lines 301:0-304:1
+    Source: 'core/src/text.rs', lines 304:0-307:1
     Visibility: public -/
 def text.check20
   {H : Type _} (HashInst : text.Hash H) (hash : H) (msg : Slice Std.U8) :
@@ -3663,7 +3668,7 @@ def text.check20
   ok (i6 ||| i9)
 
 /-- [keyshare_core::text::header_check]:
-    Source: 'core/src/text.rs', lines 307:0-311:1
+    Source: 'core/src/text.rs', lines 310:0-314:1
     Visibility: public -/
 def text.header_check
   {H : Type _} (HashInst : text.Hash H) (hash : H) (h : text.Header) :
@@ -3684,7 +3689,7 @@ def text.header_check
   text.check20 HashInst hash s2
 
 /-- [keyshare_core::text::render_header]:
-    Source: 'core/src/text.rs', lines 314:0-319:1
+    Source: 'core/src/text.rs', lines 317:0-322:1
     Visibility: public -/
 def text.render_header
   {H : Type _} (HashInst : text.Hash H) (hash : H) (h : text.Header) :
@@ -3701,7 +3706,7 @@ def text.render_header
   text.append out1 s1
 
 /-- [keyshare_core::text::is_space]:
-    Source: 'core/src/text.rs', lines 321:0-323:1 -/
+    Source: 'core/src/text.rs', lines 324:0-326:1 -/
 def text.is_space (c : Std.U8) : Result Bool := do
   if c = 32#u8
   then ok true
@@ -3719,7 +3724,7 @@ def text.is_space (c : Std.U8) : Result Bool := do
              else ok (c = 12#u8)
 
 /-- [keyshare_core::text::upper]:
-    Source: 'core/src/text.rs', lines 325:0-327:1 -/
+    Source: 'core/src/text.rs', lines 328:0-330:1 -/
 def text.upper (c : Std.U8) : Result Std.U8 := do
   if c >= 97#u8
   then if c <= 122#u8
@@ -3728,7 +3733,7 @@ def text.upper (c : Std.U8) : Result Std.U8 := do
   else ok c
 
 /-- [keyshare_core::text::words]: loop 0:
-    Source: 'core/src/text.rs', lines 336:4-347:5
+    Source: 'core/src/text.rs', lines 339:4-350:5
     Visibility: public -/
 @[rust_loop]
 def text.words_loop
@@ -3764,7 +3769,7 @@ def text.words_loop
 partial_fixpoint
 
 /-- [keyshare_core::text::words]:
-    Source: 'core/src/text.rs', lines 331:0-352:1
+    Source: 'core/src/text.rs', lines 334:0-355:1
     Visibility: public -/
 def text.words
   (line : Slice Std.U8) :
@@ -3779,7 +3784,7 @@ def text.words
   else ok (bytes, lens)
 
 /-- [keyshare_core::text::field]: loop 1:
-    Source: 'core/src/text.rs', lines 369:4-372:5 -/
+    Source: 'core/src/text.rs', lines 372:4-375:5 -/
 @[rust_loop]
 def text.field_loop0_loop0
   (bytes : Slice Std.U8) (start : Std.Usize) (len : Std.Usize)
@@ -3797,7 +3802,7 @@ def text.field_loop0_loop0
 partial_fixpoint
 
 /-- [keyshare_core::text::field]: loop 0:
-    Source: 'core/src/text.rs', lines 361:4-374:1 -/
+    Source: 'core/src/text.rs', lines 364:4-377:1 -/
 @[rust_loop]
 def text.field_loop0
   (bytes : Slice Std.U8) (start : Std.Usize) (len : Std.Usize)
@@ -3822,7 +3827,7 @@ def text.field_loop0
 partial_fixpoint
 
 /-- [keyshare_core::text::field]:
-    Source: 'core/src/text.rs', lines 356:0-374:1 -/
+    Source: 'core/src/text.rs', lines 359:0-377:1 -/
 def text.field
   (bytes : Slice Std.U8) (start : Std.Usize) (len : Std.Usize)
   («name» : Slice Std.U8) :
@@ -3834,7 +3839,7 @@ def text.field
   else text.field_loop0 bytes start len «name» 0#usize
 
 /-- [keyshare_core::text::parse_id]: loop 0:
-    Source: 'core/src/text.rs', lines 394:4-399:5
+    Source: 'core/src/text.rs', lines 397:4-402:5
     Visibility: public -/
 @[rust_loop]
 def text.parse_id_loop
@@ -3854,7 +3859,7 @@ def text.parse_id_loop
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_id]:
-    Source: 'core/src/text.rs', lines 391:0-404:1
+    Source: 'core/src/text.rs', lines 394:0-407:1
     Visibility: public -/
 def text.parse_id
   (s : Slice Std.U8) : Result (Option (alloc.vec.Vec Std.U8)) := do
@@ -3866,7 +3871,7 @@ def text.parse_id
        text.b32_decode s1
 
 /-- [keyshare_core::text::parse_lines_field]: loop 0:
-    Source: 'core/src/text.rs', lines 410:4-415:5 -/
+    Source: 'core/src/text.rs', lines 413:4-418:5 -/
 @[rust_loop]
 def text.parse_lines_field_loop0
   (s : Slice Std.U8) (plus : Std.Usize) (i : Std.Usize) :
@@ -3889,7 +3894,7 @@ def text.parse_lines_field_loop0
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_lines_field]: loop 1:
-    Source: 'core/src/text.rs', lines 422:4-429:5 -/
+    Source: 'core/src/text.rs', lines 425:4-432:5 -/
 @[rust_loop]
 def text.parse_lines_field_loop1
   (s : Slice Std.U8) (plus : Std.Usize) (a : alloc.vec.Vec Std.U8)
@@ -3921,7 +3926,7 @@ def text.parse_lines_field_loop1
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_lines_field]:
-    Source: 'core/src/text.rs', lines 407:0-434:1 -/
+    Source: 'core/src/text.rs', lines 410:0-437:1 -/
 def text.parse_lines_field
   (s : Slice Std.U8) : Result (Option (Std.Usize × Std.Usize)) := do
   let plus := Slice.len s
@@ -3944,7 +3949,7 @@ def text.parse_lines_field
                 | some p => ok (some (k, p))
 
 /-- [keyshare_core::text::byte_value]:
-    Source: 'core/src/text.rs', lines 436:0-438:1 -/
+    Source: 'core/src/text.rs', lines 439:0-441:1 -/
 def text.byte_value (v : Std.Usize) : Result (Option Std.U8) := do
   if v > 255#usize
   then ok none
@@ -3952,7 +3957,7 @@ def text.byte_value (v : Std.Usize) : Result (Option Std.U8) := do
        ok (some i)
 
 /-- [keyshare_core::text::parse_header]: loop 0:
-    Source: 'core/src/text.rs', lines 462:4-466:5
+    Source: 'core/src/text.rs', lines 465:4-469:5
     Visibility: public -/
 @[rust_loop]
 def text.parse_header_loop
@@ -3973,7 +3978,7 @@ def text.parse_header_loop
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_header]:
-    Source: 'core/src/text.rs', lines 453:0-575:1
+    Source: 'core/src/text.rs', lines 456:0-578:1
     Visibility: public -/
 def text.parse_header
   {H : Type _} (HashInst : text.Hash H) (hash : H) (line : Slice Std.U8) :
@@ -4815,7 +4820,7 @@ def text.parse_header
       else ok (core.result.Result.Err text.HeaderError.NotHeader)
 
 /-- [keyshare_core::text::line_check]:
-    Source: 'core/src/text.rs', lines 578:0-595:1
+    Source: 'core/src/text.rs', lines 581:0-598:1
     Visibility: public -/
 def text.line_check
   {H : Type _} (HashInst : text.Hash H) (hash : H) (h : text.Header)
@@ -4858,7 +4863,7 @@ def text.line_check
   text.check20 HashInst hash s2
 
 /-- [keyshare_core::text::render_line]: loop 0:
-    Source: 'core/src/text.rs', lines 603:4-606:5
+    Source: 'core/src/text.rs', lines 606:4-609:5
     Visibility: public -/
 @[rust_loop]
 def text.render_line_loop0
@@ -4874,7 +4879,7 @@ def text.render_line_loop0
 partial_fixpoint
 
 /-- [keyshare_core::text::render_line]: loop 1:
-    Source: 'core/src/text.rs', lines 611:4-617:5
+    Source: 'core/src/text.rs', lines 614:4-620:5
     Visibility: public -/
 @[rust_loop]
 def text.render_line_loop1
@@ -4898,7 +4903,7 @@ def text.render_line_loop1
 partial_fixpoint
 
 /-- [keyshare_core::text::render_line]:
-    Source: 'core/src/text.rs', lines 598:0-622:1
+    Source: 'core/src/text.rs', lines 601:0-625:1
     Visibility: public -/
 def text.render_line
   {H : Type _} (HashInst : text.Hash H) (hash : H) (h : text.Header)
@@ -4925,7 +4930,7 @@ def text.render_line
   text.append out5 s1
 
 /-- [keyshare_core::text::parse_line]: loop 0:
-    Source: 'core/src/text.rs', lines 647:8-649:9
+    Source: 'core/src/text.rs', lines 650:8-652:9
     Visibility: public -/
 @[rust_loop]
 def text.parse_line_loop0
@@ -4947,7 +4952,7 @@ def text.parse_line_loop0
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_line]: loop 1:
-    Source: 'core/src/text.rs', lines 653:12-658:13
+    Source: 'core/src/text.rs', lines 656:12-661:13
     Visibility: public -/
 @[rust_loop]
 def text.parse_line_loop1
@@ -4970,7 +4975,7 @@ def text.parse_line_loop1
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_line]: loop 2:
-    Source: 'core/src/text.rs', lines 662:16-665:17
+    Source: 'core/src/text.rs', lines 665:16-668:17
     Visibility: public -/
 @[rust_loop]
 def text.parse_line_loop2
@@ -4989,7 +4994,7 @@ def text.parse_line_loop2
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_line]: loop 3:
-    Source: 'core/src/text.rs', lines 673:4-678:5
+    Source: 'core/src/text.rs', lines 676:4-681:5
     Visibility: public -/
 @[rust_loop]
 def text.parse_line_loop3
@@ -5011,7 +5016,7 @@ def text.parse_line_loop3
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_line]: loop 4:
-    Source: 'core/src/text.rs', lines 685:4-692:5
+    Source: 'core/src/text.rs', lines 688:4-695:5
     Visibility: public -/
 @[rust_loop]
 def text.parse_line_loop4
@@ -5043,7 +5048,7 @@ def text.parse_line_loop4
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_line]: loop 5:
-    Source: 'core/src/text.rs', lines 673:4-678:5
+    Source: 'core/src/text.rs', lines 676:4-681:5
     Visibility: public -/
 @[rust_loop]
 def text.parse_line_loop5
@@ -5065,7 +5070,7 @@ def text.parse_line_loop5
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_line]: loop 6:
-    Source: 'core/src/text.rs', lines 685:4-692:5
+    Source: 'core/src/text.rs', lines 688:4-695:5
     Visibility: public -/
 @[rust_loop]
 def text.parse_line_loop6
@@ -5097,7 +5102,7 @@ def text.parse_line_loop6
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_line]: loop 7:
-    Source: 'core/src/text.rs', lines 673:4-678:5
+    Source: 'core/src/text.rs', lines 676:4-681:5
     Visibility: public -/
 @[rust_loop]
 def text.parse_line_loop7
@@ -5119,7 +5124,7 @@ def text.parse_line_loop7
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_line]: loop 8:
-    Source: 'core/src/text.rs', lines 685:4-692:5
+    Source: 'core/src/text.rs', lines 688:4-695:5
     Visibility: public -/
 @[rust_loop]
 def text.parse_line_loop8
@@ -5151,7 +5156,7 @@ def text.parse_line_loop8
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_line]: loop 9:
-    Source: 'core/src/text.rs', lines 673:4-678:5
+    Source: 'core/src/text.rs', lines 676:4-681:5
     Visibility: public -/
 @[rust_loop]
 def text.parse_line_loop9
@@ -5173,7 +5178,7 @@ def text.parse_line_loop9
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_line]: loop 10:
-    Source: 'core/src/text.rs', lines 685:4-692:5
+    Source: 'core/src/text.rs', lines 688:4-695:5
     Visibility: public -/
 @[rust_loop]
 def text.parse_line_loop10
@@ -5205,7 +5210,7 @@ def text.parse_line_loop10
 partial_fixpoint
 
 /-- [keyshare_core::text::parse_line]:
-    Source: 'core/src/text.rs', lines 638:0-706:1
+    Source: 'core/src/text.rs', lines 641:0-709:1
     Visibility: public -/
 def text.parse_line
   (input : Slice Std.U8) : Result (Option text.ParsedLine) := do
@@ -5313,7 +5318,7 @@ def text.parse_line
           | some c => ok (some { number := none, line := l, check := c })
 
 /-- [keyshare_core::text::collector]: loop 1:
-    Source: 'core/src/text.rs', lines 750:8-753:9
+    Source: 'core/src/text.rs', lines 753:8-756:9
     Visibility: public -/
 @[rust_loop]
 def text.collector_loop0_loop0
@@ -5329,7 +5334,7 @@ def text.collector_loop0_loop0
 partial_fixpoint
 
 /-- [keyshare_core::text::collector]: loop 0:
-    Source: 'core/src/text.rs', lines 748:4-757:5
+    Source: 'core/src/text.rs', lines 751:4-760:5
     Visibility: public -/
 @[rust_loop]
 def text.collector_loop0
@@ -5350,7 +5355,7 @@ def text.collector_loop0
 partial_fixpoint
 
 /-- [keyshare_core::text::collector]:
-    Source: 'core/src/text.rs', lines 742:0-764:1
+    Source: 'core/src/text.rs', lines 745:0-767:1
     Visibility: public -/
 def text.collector (h : text.Header) : Result text.Collector := do
   let total ← fec.total_lines h.bytes h.k h.p
@@ -5360,7 +5365,7 @@ def text.collector (h : text.Header) : Result text.Collector := do
   ok { header := h, lines, present, unavailable }
 
 /-- [keyshare_core::text::store]: loop 0:
-    Source: 'core/src/text.rs', lines 768:4-771:5 -/
+    Source: 'core/src/text.rs', lines 771:4-774:5 -/
 @[rust_loop]
 def text.store_loop
   (c : text.Collector) (i : Std.Usize) (line : Slice Std.U8) (j : Std.Usize) :
@@ -5381,7 +5386,7 @@ def text.store_loop
 partial_fixpoint
 
 /-- [keyshare_core::text::store]:
-    Source: 'core/src/text.rs', lines 766:0-773:1 -/
+    Source: 'core/src/text.rs', lines 769:0-776:1 -/
 def text.store
   (c : text.Collector) (i : Std.Usize) (line : Slice Std.U8) :
   Result text.Collector
@@ -5394,7 +5399,7 @@ def text.store
   ok { c1 with present := v }
 
 /-- [keyshare_core::text::offer]:
-    Source: 'core/src/text.rs', lines 777:0-797:1
+    Source: 'core/src/text.rs', lines 780:0-800:1
     Visibility: public -/
 def text.offer
   {H : Type _} (HashInst : text.Hash H) (hash : H) (c : text.Collector)
@@ -5484,7 +5489,7 @@ def text.offer
         else ok (text.LineResult.ChecksumMismatch, c)
 
 /-- [keyshare_core::text::skip]:
-    Source: 'core/src/text.rs', lines 800:0-804:1
+    Source: 'core/src/text.rs', lines 803:0-807:1
     Visibility: public -/
 def text.skip
   (c : text.Collector) (index : Std.Usize) : Result text.Collector := do
@@ -5499,7 +5504,7 @@ def text.skip
   else ok c
 
 /-- [keyshare_core::text::next]: loop 1:
-    Source: 'core/src/text.rs', lines 818:8-825:9
+    Source: 'core/src/text.rs', lines 821:8-828:9
     Visibility: public -/
 @[rust_loop]
 def text.next_loop0_loop0
@@ -5528,7 +5533,7 @@ def text.next_loop0_loop0
 partial_fixpoint
 
 /-- [keyshare_core::text::next]: loop 2:
-    Source: 'core/src/text.rs', lines 828:12-838:13
+    Source: 'core/src/text.rs', lines 831:12-841:13
     Visibility: public -/
 @[rust_loop]
 def text.next_loop0_loop1
@@ -5558,7 +5563,7 @@ def text.next_loop0_loop1
 partial_fixpoint
 
 /-- [keyshare_core::text::next]: loop 0:
-    Source: 'core/src/text.rs', lines 811:4-843:1
+    Source: 'core/src/text.rs', lines 814:4-846:1
     Visibility: public -/
 @[rust_loop]
 def text.next_loop0
@@ -5586,7 +5591,7 @@ def text.next_loop0
 partial_fixpoint
 
 /-- [keyshare_core::text::next]:
-    Source: 'core/src/text.rs', lines 807:0-843:1
+    Source: 'core/src/text.rs', lines 810:0-846:1
     Visibility: public -/
 def text.next (c : text.Collector) : Result text.Next := do
   let nb ← fec.blocks c.header.bytes c.header.k
@@ -5594,7 +5599,7 @@ def text.next (c : text.Collector) : Result text.Next := do
     nb 0#usize
 
 /-- [keyshare_core::text::finish]:
-    Source: 'core/src/text.rs', lines 846:0-848:1
+    Source: 'core/src/text.rs', lines 849:0-851:1
     Visibility: public -/
 def text.finish
   (c : text.Collector) :
@@ -5605,7 +5610,7 @@ def text.finish
   fec.decode s s1 c.header.bytes c.header.k c.header.p
 
 /-- [keyshare_core::text::encode]: loop 1:
-    Source: 'core/src/text.rs', lines 876:8-879:9
+    Source: 'core/src/text.rs', lines 879:8-882:9
     Visibility: public -/
 @[rust_loop]
 def text.encode_loop0_loop0
@@ -5627,7 +5632,7 @@ def text.encode_loop0_loop0
 partial_fixpoint
 
 /-- [keyshare_core::text::encode]: loop 0:
-    Source: 'core/src/text.rs', lines 870:4-884:5
+    Source: 'core/src/text.rs', lines 873:4-887:5
     Visibility: public -/
 @[rust_loop]
 def text.encode_loop0
@@ -5675,7 +5680,7 @@ def text.encode_loop0
 partial_fixpoint
 
 /-- [keyshare_core::text::encode]:
-    Source: 'core/src/text.rs', lines 854:0-888:1
+    Source: 'core/src/text.rs', lines 857:0-891:1
     Visibility: public -/
 def text.encode
   {H : Type _} (HashInst : text.Hash H) (hash : H) (h : text.Header)
@@ -5711,7 +5716,7 @@ def text.encode
   else ok none
 
 /-- [keyshare_core::text::is_header_line]: loop 0:
-    Source: 'core/src/text.rs', lines 907:4-914:1
+    Source: 'core/src/text.rs', lines 910:4-917:1
     Visibility: public -/
 @[rust_loop]
 def text.is_header_line_loop
@@ -5733,7 +5738,7 @@ def text.is_header_line_loop
 partial_fixpoint
 
 /-- [keyshare_core::text::is_header_line]:
-    Source: 'core/src/text.rs', lines 901:0-914:1
+    Source: 'core/src/text.rs', lines 904:0-917:1
     Visibility: public -/
 def text.is_header_line (line : Slice Std.U8) : Result Bool := do
   let i := Slice.len line
@@ -5752,7 +5757,7 @@ def text.is_header_line (line : Slice Std.U8) : Result Bool := do
         ]) 0#usize
 
 /-- [keyshare_core::text::get_line]: loop 0:
-    Source: 'core/src/text.rs', lines 928:4-931:5 -/
+    Source: 'core/src/text.rs', lines 931:4-934:5 -/
 @[rust_loop]
 def text.get_line_loop
   (bytes : Slice Std.U8) (start : Std.Usize) (len : Std.Usize)
@@ -5770,7 +5775,7 @@ def text.get_line_loop
 partial_fixpoint
 
 /-- [keyshare_core::text::get_line]:
-    Source: 'core/src/text.rs', lines 925:0-933:1 -/
+    Source: 'core/src/text.rs', lines 928:0-936:1 -/
 @[reducible]
 def text.get_line
   (bytes : Slice Std.U8) (start : Std.Usize) (len : Std.Usize) :
@@ -5779,7 +5784,7 @@ def text.get_line
   text.get_line_loop bytes start len (alloc.vec.Vec.new Std.U8) 0#usize
 
 /-- [keyshare_core::text::offer_all]: loop 0:
-    Source: 'core/src/text.rs', lines 1021:4-1029:5
+    Source: 'core/src/text.rs', lines 1024:4-1032:5
     Visibility: public -/
 @[rust_loop]
 def text.offer_all_loop
@@ -5820,7 +5825,7 @@ def text.offer_all_loop
 partial_fixpoint
 
 /-- [keyshare_core::text::offer_all]:
-    Source: 'core/src/text.rs', lines 1017:0-1030:1
+    Source: 'core/src/text.rs', lines 1020:0-1033:1
     Visibility: public -/
 @[reducible]
 def text.offer_all
@@ -5831,7 +5836,7 @@ def text.offer_all
   text.offer_all_loop HashInst hash c bytes lens 0#usize 0#usize 0#usize
 
 /-- [keyshare_core::text::found_one]:
-    Source: 'core/src/text.rs', lines 963:0-986:1 -/
+    Source: 'core/src/text.rs', lines 966:0-989:1 -/
 def text.found_one
   (f : text.Found) (r : core.result.Result text.Header text.HeaderError) :
   Result text.Found
@@ -5848,7 +5853,7 @@ def text.found_one
   | core.result.Result.Err e => ok { f with last_err := (some e) }
 
 /-- [keyshare_core::text::find_header]: loop 0:
-    Source: 'core/src/text.rs', lines 998:4-1005:5
+    Source: 'core/src/text.rs', lines 1001:4-1008:5
     Visibility: public -/
 @[rust_loop]
 def text.find_header_loop
@@ -5879,7 +5884,7 @@ def text.find_header_loop
 partial_fixpoint
 
 /-- [keyshare_core::text::find_header]:
-    Source: 'core/src/text.rs', lines 990:0-1013:1
+    Source: 'core/src/text.rs', lines 993:0-1016:1
     Visibility: public -/
 def text.find_header
   {H : Type _} (HashInst : text.Hash H) (hash : H) (bytes : Slice Std.U8)
@@ -5897,7 +5902,7 @@ def text.find_header
     | some h => ok (core.result.Result.Ok h)
 
 /-- [keyshare_core::text::decode]:
-    Source: 'core/src/text.rs', lines 939:0-953:1
+    Source: 'core/src/text.rs', lines 942:0-956:1
     Visibility: public -/
 def text.decode
   {H : Type _} (HashInst : text.Hash H) (hash : H) (bytes : Slice Std.U8)

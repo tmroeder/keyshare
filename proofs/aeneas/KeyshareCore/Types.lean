@@ -88,7 +88,7 @@ structure text.Hash (Self : Type _) where
   sha512 : Self → Slice Std.U8 → Result (alloc.vec.Vec Std.U8)
 
 /-- [keyshare_core::text::Header]
-    Source: 'core/src/text.rs', lines 215:0-232:1
+    Source: 'core/src/text.rs', lines 218:0-235:1
     Visibility: public -/
 structure text.Header where
   share : Bool
@@ -101,7 +101,7 @@ structure text.Header where
   p : Std.Usize
 
 /-- [keyshare_core::text::HeaderError]
-    Source: 'core/src/text.rs', lines 441:0-450:1
+    Source: 'core/src/text.rs', lines 444:0-453:1
     Visibility: public -/
 @[discriminant isize]
 inductive text.HeaderError where
@@ -111,7 +111,7 @@ inductive text.HeaderError where
 | Checksum : text.HeaderError
 
 /-- [keyshare_core::text::ParsedLine]
-    Source: 'core/src/text.rs', lines 626:0-633:1
+    Source: 'core/src/text.rs', lines 629:0-636:1
     Visibility: public -/
 structure text.ParsedLine where
   number : Option Std.Usize
@@ -119,7 +119,7 @@ structure text.ParsedLine where
   check : Std.U32
 
 /-- [keyshare_core::text::LineResult]
-    Source: 'core/src/text.rs', lines 709:0-716:1
+    Source: 'core/src/text.rs', lines 712:0-719:1
     Visibility: public -/
 @[discriminant isize]
 inductive text.LineResult where
@@ -128,7 +128,7 @@ inductive text.LineResult where
 | ChecksumMismatch : text.LineResult
 
 /-- [keyshare_core::text::Next]
-    Source: 'core/src/text.rs', lines 719:0-727:1
+    Source: 'core/src/text.rs', lines 722:0-730:1
     Visibility: public -/
 @[discriminant isize]
 inductive text.Next where
@@ -137,7 +137,7 @@ inductive text.Next where
 | Impossible : Std.Usize → Std.Usize → Std.Usize → text.Next
 
 /-- [keyshare_core::text::Collector]
-    Source: 'core/src/text.rs', lines 730:0-739:1
+    Source: 'core/src/text.rs', lines 733:0-742:1
     Visibility: public -/
 structure text.Collector where
   header : text.Header
@@ -146,7 +146,7 @@ structure text.Collector where
   unavailable : alloc.vec.Vec Bool
 
 /-- [keyshare_core::text::Error]
-    Source: 'core/src/text.rs', lines 891:0-898:1
+    Source: 'core/src/text.rs', lines 894:0-901:1
     Visibility: public -/
 @[discriminant isize]
 inductive text.Error where
@@ -155,14 +155,14 @@ inductive text.Error where
 | Fec : fec.Error → text.Error
 
 /-- [keyshare_core::text::Decoded]
-    Source: 'core/src/text.rs', lines 917:0-922:1
+    Source: 'core/src/text.rs', lines 920:0-925:1
     Visibility: public -/
 structure text.Decoded where
   header : text.Header
   fec : fec.Decoded
 
 /-- [keyshare_core::text::Found]
-    Source: 'core/src/text.rs', lines 956:0-960:1 -/
+    Source: 'core/src/text.rs', lines 959:0-963:1 -/
 structure text.Found where
   header : Option text.Header
   last_err : Option text.HeaderError

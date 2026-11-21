@@ -205,6 +205,9 @@ pub fn parse_decimal(s: &[u8]) -> Option<usize> {
         if s[i] < b'0' || s[i] > b'9' {
             return None;
         }
+        if v > (usize::MAX - 9) / 10 {
+            return None;
+        }
         v = v * 10 + (s[i] - b'0') as usize;
         i += 1;
     }

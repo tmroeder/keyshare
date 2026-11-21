@@ -619,4 +619,238 @@ theorem decode20_enc20 (chars : Slice U8) (W : Nat) (hW : W < 2 ^ 20) (hc : char
   simp only [h4, Bool.false_eq_true, ite_false]
   exact dec20_loop_spec chars 0#u32 0#usize W hW hc (by simp) (by simp; omega)
 
+/-! ### Decimal numbers -/
+
+/-- The character of a digit. -/
+def dig (d : Nat) : U8 := posU8 (48 + d)
+
+/-- The decimal digits, least significant first (at least one). -/
+def revD (n : Nat) : List U8 := dig (n % 10) :: (if n / 10 = 0 then [] else revD (n / 10))
+termination_by n
+decreasing_by omega
+
+/-- The decimal digits, most significant first. -/
+def decL (n : Nat) : List U8 := (revD n).reverse
+
+/-- The value of a list of digit characters. -/
+def valL (l : List U8) : Nat := l.foldl (fun a c => a * 10 + (c.val - 48)) 0
+
+theorem dig_val (d : Nat) (h : d < 10) : (dig d).val = 48 + d := posU8_val _ (by omega)
+
+theorem valL_append_single (l : List U8) (c : U8) : valL (l ++ [c]) = valL l * 10 + (c.val - 48) := by
+  simp [valL, List.foldl_append]
+
+theorem valL_decL : ∀ n, valL (decL n) = n := by
+  intro n
+  induction n using Nat.strong_induction_on with
+  | _ n ih =>
+    rw [decL, revD]
+    split
+    · rename_i h0
+      simp [valL, dig_val _ (Nat.mod_lt _ (by norm_num))]; omega
+    · rename_i h0
+      rw [List.reverse_cons, valL_append_single, ← decL, ih (n / 10) (by omega),
+        dig_val _ (Nat.mod_lt _ (by norm_num))]
+      omega
+
+theorem revD_length (n k : Nat) (hk : 1 ≤ k) (h : n < 10 ^ k) : (revD n).length ≤ k := by
+  induction k generalizing n with
+  | zero => omega
+  | succ k ih =>
+    rw [revD]
+    split
+    · simp
+    · rename_i h0
+      have : n / 10 < 10 ^ k := by
+        rw [Nat.div_lt_iff_lt_mul (by norm_num)]; rw [pow_succ] at h; exact h
+      have hk1 : 1 ≤ k := by
+        by_contra hk0
+        have : k = 0 := by omega
+        subst this; simp at this; omega
+      have := ih (n / 10) hk1 this
+      simp; omega
+
+theorem decL_length (n k : Nat) (hk : 1 ≤ k) (h : n < 10 ^ k) : (decL n).length ≤ k := by
+  rw [decL, List.length_reverse]; exact revD_length n k hk h
+
+theorem decL_ne_nil (n : Nat) : decL n ≠ [] := by
+  rw [decL, revD]; simp
+
+/-- Every character of `decL n` is a digit. -/
+theorem decL_digits (n : Nat) : ∀ c ∈ decL n, 48 ≤ c.val ∧ c.val ≤ 57 := by
+  induction n using Nat.strong_induction_on with
+  | _ n ih =>
+    intro c hc
+    rw [decL, revD] at hc
+    simp only [List.reverse_cons, List.mem_append, List.mem_singleton] at hc
+    rcases hc with hc | hc
+    · split at hc
+      · simp at hc
+      · exact ih (n / 10) (by omega) c (by rw [decL]; exact hc)
+    · subst hc; rw [dig_val _ (Nat.mod_lt _ (by norm_num))]; omega
+
+theorem dig_eq (x : U8) (d : Nat) (hd : d < 10) (h : x.val = 48 + d) : x = dig d :=
+  UScalar.eq_of_val_eq (by rw [h, dig_val d hd])
+
+theorem dec_loop0_spec (rev : alloc.vec.Vec U8) (m : Usize)
+    (hr : rev.val.length + (if m.val = 0 then 0 else (revD m.val).length) ≤ Usize.max) :
+    keyshare_core.text.decimal_loop0 rev m ⦃ r =>
+      r.val = rev.val ++ (if m.val = 0 then [] else revD m.val) ⦄ := by
+  unfold keyshare_core.text.decimal_loop0
+  if h : m > 0#usize then
+    simp only [h, ite_true]
+    have hm : m.val ≠ 0 := by scalar_tac
+    step as ⟨i, hi⟩
+    step as ⟨i1, hi1⟩
+    step as ⟨i2, hi2⟩
+    have hrl : rev.val.length < Usize.max := by
+      rw [if_neg hm, revD] at hr; simp at hr; omega
+    step as ⟨r1, hr1⟩
+    step as ⟨m1, hm1⟩
+    have hc : i2 = dig (m.val % 10) := by
+      apply dig_eq _ _ (Nat.mod_lt _ (by norm_num))
+      rw [hi2]; simp [hi1, hi]; omega
+    step with dec_loop0_spec r1 m1 (by
+      rw [hr1, hm1]; rw [if_neg hm, revD] at hr; simp at hr ⊢; split <;> simp_all <;> omega)
+      as ⟨r, hr'⟩
+    rw [hr', hr1, hm1, if_neg hm, hc, List.append_assoc]
+    conv_rhs => rw [revD]
+    simp
+  else
+    simp only [h, ite_false, WP.spec_ok]
+    have : m.val = 0 := by scalar_tac
+    simp [this]
+termination_by m.val
+decreasing_by all_goals scalar_tac
+
+theorem dec_loop1_spec (rev out : alloc.vec.Vec U8) (i : Usize) (hi : i.val ≤ rev.val.length)
+    (ho : out.val.length + i.val ≤ Usize.max) :
+    keyshare_core.text.decimal_loop1 rev out i ⦃ r => r.val = out.val ++ (rev.val.take i.val).reverse ⦄ := by
+  unfold keyshare_core.text.decimal_loop1
+  if h : i > 0#usize then
+    simp only [h, ite_true]
+    have hi0 : 0 < i.val := by scalar_tac
+    step as ⟨i1, hi1⟩
+    have : i1.val < rev.length := by simp; omega
+    step as ⟨c, hc⟩
+    step as ⟨o1, ho1⟩
+    step with dec_loop1_spec rev o1 i1 (by omega) (by rw [ho1]; simp; omega) as ⟨r, hr⟩
+    rw [hr, ho1, hc, List.append_assoc]
+    congr 1
+    have : i.val = i1.val + 1 := by omega
+    rw [this, List.take_add_one, List.getElem?_eq_getElem (by omega), Option.toList_some,
+      List.reverse_append]
+    rfl
+  else
+    simp only [h, ite_false, WP.spec_ok]
+    have : i.val = 0 := by scalar_tac
+    simp [this]
+termination_by i.val
+decreasing_by all_goals scalar_tac
+
+/-- **`decimal`** writes the decimal digits. -/
+theorem decimal_spec (n : Usize) (hn : n.val < 10 ^ 12) :
+    keyshare_core.text.decimal n ⦃ r => r.val = decL n.val ⦄ := by
+  unfold keyshare_core.text.decimal
+  have hlen := revD_length n.val 12 (by norm_num) hn
+  step as ⟨i, hi⟩
+  step as ⟨i1, hi1⟩
+  step as ⟨i2, hi2⟩
+  have hc : i2 = dig (n.val % 10) := by
+    apply dig_eq _ _ (Nat.mod_lt _ (by norm_num))
+    rw [hi2]; simp [hi1, hi]; omega
+  step as ⟨rv, hrv⟩
+  step as ⟨m, hm⟩
+  step with dec_loop0_spec rv m (by
+    rw [hrv, hm]; simp
+    split
+    · scalar_tac
+    · rw [revD] at hlen; simp at hlen; split at hlen <;> simp_all <;> scalar_tac) as ⟨rv1, hrv1⟩
+  have hrv1' : rv1.val = revD n.val := by
+    rw [hrv1, hrv, hm, hc]; conv_rhs => rw [revD]
+    simp
+  step with dec_loop1_spec rv1 (alloc.vec.Vec.new U8) (alloc.vec.Vec.len rv1) (le_of_eq (by simp))
+    (by simp [hrv1']; scalar_tac) as ⟨r, hr⟩
+  have hlv : (alloc.vec.Vec.len rv1).val = rv1.val.length := by simp
+  rw [hr, hlv, List.take_length, hrv1']; simp [decL]
+
+theorem valL_lt : ∀ l : List U8, (∀ c ∈ l, 48 ≤ c.val ∧ c.val ≤ 57) → valL l < 10 ^ l.length := by
+  intro l
+  induction l using List.reverseRecOn with
+  | nil => simp [valL]
+  | append_singleton l c ih =>
+    intro h
+    rw [valL_append_single]
+    have h1 := ih (fun x hx => h x (by simp [hx]))
+    have h2 := h c (by simp)
+    simp [pow_succ]; omega
+
+theorem valL_take_le (l : List U8) : ∀ j, valL (l.take j) ≤ valL l := by
+  intro j
+  induction h : l.length - j generalizing j with
+  | zero => rw [List.take_of_length_le (by omega)]
+  | succ d ih =>
+    have hj : j < l.length := by omega
+    have := ih (j + 1) (by omega)
+    rw [List.take_add_one, List.getElem?_eq_getElem hj] at this
+    simp only [Option.toList_some, valL_append_single] at this
+    nlinarith
+
+theorem parse_dec_loop_spec (s : Slice U8) (v : Usize) (i : Usize)
+    (hd : ∀ c ∈ s.val, 48 ≤ c.val ∧ c.val ≤ 57) (hmax : valL s.val + 9 ≤ Usize.max)
+    (hi : i.val ≤ s.val.length) (hv : v.val = valL (s.val.take i.val)) :
+    keyshare_core.text.parse_decimal_loop s v i ⦃ r => ∃ w : Usize, r = some w ∧ w.val = valL s.val ⦄ := by
+  unfold keyshare_core.text.parse_decimal_loop
+  if h : i < Slice.len s then
+    simp only [h, ite_true]
+    have hil : i.val < s.val.length := by simp at h; scalar_tac
+    step as ⟨c, hc⟩
+    have hcd := hd c (by rw [hc]; exact List.getElem_mem _)
+    have h1 : ¬ c < 48#u8 := by scalar_tac
+    have h2 : ¬ c > 57#u8 := by scalar_tac
+    simp only [h1, h2, ite_false]
+    have hnext : valL (s.val.take (i.val + 1)) = v.val * 10 + (c.val - 48) := by
+      rw [List.take_add_one, List.getElem?_eq_getElem hil, Option.toList_some, valL_append_single,
+        ← hv, hc]
+    have hle := valL_take_le s.val (i.val + 1)
+    have hmx : core.num.Usize.MAX.val = Usize.max := by simp [core.num.Usize.MAX]
+    step as ⟨i3, hi3⟩
+    step as ⟨i4, hi4⟩
+    have hvle : ¬ v > i4 := by
+      have : v.val ≤ (Usize.max - 9) / 10 := by
+        rw [Nat.le_div_iff_mul_le (by norm_num)]; omega
+      have hi4v : i4.val = (Usize.max - 9) / 10 := by rw [hi4, hi3]
+      scalar_tac
+    simp only [hvle, ite_false]
+    step with UScalar.mul_spec (x := v) (y := 10#usize) (by simp; scalar_tac) as ⟨i5, hi5⟩
+    step as ⟨i6, hi6⟩
+    step as ⟨i7, hi7⟩
+    step as ⟨v1, hv1⟩
+    step as ⟨i8, hi8⟩
+    step with parse_dec_loop_spec s v1 i8 hd hmax (by omega) (by
+      rw [hv1, hi5, hi7, hi8, hnext]; simp [hi6]) as ⟨r, w, hr, hw⟩
+    exact ⟨w, hr, hw⟩
+  else
+    simp only [h, ite_false, WP.spec_ok]
+    have : i.val = s.val.length := by simp at h; scalar_tac
+    exact ⟨v, rfl, by rw [hv, this, List.take_length]⟩
+termination_by s.val.length - i.val
+decreasing_by all_goals scalar_tac
+
+/-- **Decimal round trip.** -/
+theorem parse_decimal_decL (s : Slice U8) (n : Nat) (hn : n < 10 ^ 12) (hmax : n + 9 ≤ Usize.max)
+    (hs : s.val = decL n) :
+    keyshare_core.text.parse_decimal s ⦃ r => ∃ w : Usize, r = some w ∧ w.val = n ⦄ := by
+  unfold keyshare_core.text.parse_decimal
+  have hl := decL_length n 12 (by norm_num) hn
+  have hne : ¬ s.val = [] := by rw [hs]; exact decL_ne_nil n
+  step as ⟨b, hb⟩
+  have hbf : b = false := by simpa [hne] using hb
+  simp only [hbf, Bool.false_eq_true, ite_false]
+  have h12 : ¬ Slice.len s > 12#usize := by simp [hs]; omega
+  simp only [h12, ite_false]
+  step with parse_dec_loop_spec s 0#usize 0#usize (by rw [hs]; exact decL_digits n)
+    (by rw [hs, valL_decL]; exact hmax) (by simp) (by simp [valL]) as ⟨r, w, hr, hw⟩
+  exact ⟨w, hr, by rw [hw, hs, valL_decL]⟩
+
 end KeyshareCode
