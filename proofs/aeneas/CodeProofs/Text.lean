@@ -1209,4 +1209,159 @@ theorem render_line_spec (hh : HashOk inst hash) (h : keyshare_core.text.Header)
 
 end
 
+/-! ### Words of a rendered line -/
+
+/-- A character that is not whitespace and is its own upper case. -/
+def good (c : U8) : Prop := isSp c = false ∧ up c = c
+
+theorem good_of_range (c : U8) (h1 : 33 ≤ c.val) (h2 : c.val < 97) : good c := by
+  refine ⟨?_, ?_⟩
+  · unfold isSp
+    have : ∀ v : U8, v.val = 32 ∨ v.val = 9 ∨ v.val = 10 ∨ v.val = 13 ∨ v.val = 11 ∨ v.val = 12 →
+        c ≠ v := by intro v hv h; subst h; omega
+    simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not]
+    refine ⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩ <;> (apply this; simp)
+  · unfold up; rw [if_neg (by omega)]
+
+theorem chr_good (d : Nat) : good (chr d) := by
+  have := chr_props ⟨d % 32, Nat.mod_lt _ (by norm_num)⟩
+  simp only [chr_mod] at this
+  exact good_of_range _ (by omega) this.1
+
+theorem dig_good (d : Nat) (hd : d < 10) : good (dig d) := by
+  apply good_of_range <;> rw [dig_val d hd] <;> omega
+
+theorem b32L_chr : ∀ (l : List U8), ∀ c ∈ b32L l, ∃ d, c = chr d := by
+  intro l
+  induction h : l.length using Nat.strong_induction_on generalizing l with
+  | _ n ih =>
+    intro c hc
+    rw [b32L] at hc
+    split at hc
+    · rcases List.mem_append.mp hc with hc | hc
+      · simp only [grpChars, List.mem_map] at hc
+        obtain ⟨j, -, rfl⟩ := hc
+        exact ⟨_, rfl⟩
+      · exact ih (l.drop 5).length (by simp; omega) (l.drop 5) rfl c hc
+    · simp at hc
+
+theorem enc20L_chr (W : Nat) : ∀ c ∈ enc20L W, ∃ d, c = chr d := by
+  intro c hc; simp only [enc20L, List.mem_map] at hc; obtain ⟨j, -, rfl⟩ := hc; exact ⟨_, rfl⟩
+
+theorem decL_good (n : Nat) : ∀ c ∈ decL n, good c := by
+  intro c hc
+  have := decL_digits n c hc
+  exact good_of_range c (by omega) (by omega)
+
+theorem fold_tok (t : List U8) (ht : ∀ c ∈ t, good c) :
+    ∀ (b : List U8) (l : List Nat) (cur : Nat),
+      t.foldl wstep (b, l, cur) = (b ++ t, l, cur + t.length) := by
+  induction t with
+  | nil => intro b l cur; simp
+  | cons c t ih =>
+    intro b l cur
+    rw [List.foldl_cons]
+    obtain ⟨hs, hu⟩ := ht c (by simp)
+    have : wstep (b, l, cur) c = (b ++ [c], l, cur + 1) := by simp [wstep, hs, hu]
+    rw [this, ih (fun x hx => ht x (by simp [hx]))]
+    simp; omega
+
+theorem isSp32 : isSp 32#u8 = true := by simp [isSp]
+
+theorem fold_sp (b : List U8) (l : List Nat) (cur : Nat) :
+    [32#u8].foldl wstep (b, l, cur) = if cur > 0 then (b, l ++ [cur], 0) else (b, l, cur) := by
+  simp [wstep, isSp32]
+
+theorem fold_sps (n : Nat) (b : List U8) (l : List Nat) :
+    (List.replicate n 32#u8).foldl wstep (b, l, 0) = (b, l, 0) := by
+  induction n with
+  | zero => simp
+  | succ n ih => rw [List.replicate_succ, List.foldl_cons]; simp [wstep, isSp32, ih]
+
+theorem grpL_step (cs : List U8) (j : Nat) (hj : j % 4 = 0) (hl : j + 4 ≤ cs.length) :
+    grpL cs j = [32#u8] ++ (cs.drop j).take 4 ++ grpL cs (j + 4) := by
+  unfold grpL
+  rw [show cs.length - j = (cs.length - (j + 4)) + 1 + 1 + 1 + 1 by omega]
+  simp only [List.range'_succ, List.flatMap_cons]
+  have h1 : (j + 1) % 4 ≠ 0 := by omega
+  have h2 : (j + 1 + 1) % 4 ≠ 0 := by omega
+  have h3 : (j + 1 + 1 + 1) % 4 ≠ 0 := by omega
+  simp only [hj, h1, h2, h3, ite_true, ite_false]
+  rw [show cs.length - (j + 4) = cs.length - (j + 1 + 1 + 1 + 1) by omega]
+  have e : (cs.drop j).take 4 = [cs.getD j 0#u8, cs.getD (j + 1) 0#u8, cs.getD (j + 2) 0#u8,
+      cs.getD (j + 3) 0#u8] := by
+    rw [List.getD_eq_getElem _ _ (show j < cs.length by omega),
+      List.getD_eq_getElem _ _ (show j + 1 < cs.length by omega),
+      List.getD_eq_getElem _ _ (show j + 2 < cs.length by omega),
+      List.getD_eq_getElem _ _ (show j + 3 < cs.length by omega)]
+    apply List.ext_getElem
+    · simp; omega
+    intro i h1 h2
+    have : i < 4 := by simpa using h2
+    interval_cases i <;> simp
+  rw [e]
+  simp [Nat.add_assoc]
+
+theorem grpL_end (cs : List U8) (j : Nat) (h : cs.length ≤ j) : grpL cs j = [] := by
+  simp [grpL, show cs.length - j = 0 by omega]
+
+theorem fold_grp (cs : List U8) (hl : cs.length = 32) (hg : ∀ c ∈ cs, good c) :
+    ∀ m k, k + m = 8 → 0 < m → ∀ (b : List U8) (l : List Nat),
+      ((cs.drop (4 * k)).take 4 ++ grpL cs (4 * k + 4)).foldl wstep (b, l, 0) =
+        (b ++ cs.drop (4 * k), l ++ List.replicate (m - 1) 4, 4) := by
+  intro m
+  induction m with
+  | zero => intro k _ h; omega
+  | succ m ih =>
+    intro k hk _ b l
+    have hgood : ∀ c ∈ (cs.drop (4 * k)).take 4, good c :=
+      fun c hc => hg c (List.mem_of_mem_drop (List.mem_of_mem_take hc))
+    have htl : ((cs.drop (4 * k)).take 4).length = 4 := by simp; omega
+    rw [List.foldl_append, fold_tok _ hgood, htl, Nat.zero_add]
+    by_cases hm : m = 0
+    · subst hm
+      have hk8 : k = 7 := by omega
+      subst hk8
+      rw [grpL_end cs (4 * 7 + 4) (by omega)]
+      simp only [List.foldl_nil, List.replicate_zero, List.append_nil]
+      rw [List.take_of_length_le (by simp; omega)]
+      simp
+    · rw [grpL_step cs (4 * k + 4) (by omega) (by omega), List.append_assoc, List.foldl_append, fold_sp]
+      simp only [show (4 : Nat) > 0 by norm_num, ite_true]
+      rw [show 4 * k + 4 = 4 * (k + 1) by ring, show 4 * (k + 1) + 4 = 4 * (k + 1) + 4 from rfl,
+        ih (k + 1) (by omega) (by omega)]
+      have hd : List.drop (4 * (k + 1)) cs = List.drop 4 (List.drop (4 * k) cs) := by
+        rw [List.drop_drop, show 4 * (k + 1) = 4 * k + 4 by ring]
+      rw [hd, List.append_assoc, List.take_append_drop]
+      simp only [List.append_assoc, List.singleton_append]
+      rw [show m + 1 - 1 = (m - 1) + 1 by omega, List.replicate_succ]
+
+/-- **The words of a rendered line**: the number, the 32 data characters in 8
+groups, and the 4 checksum characters. -/
+theorem wordsM_lineL (total index : Nat) (line : List U8) (c : Nat) (hl : line.length = 20) :
+    wordsM (lineL total index line c) =
+      (decL (index + 1) ++ b32L line ++ enc20L c, [(decL (index + 1)).length] ++ List.replicate 9 4) := by
+  have hcs : (b32L line).length = 32 := b32L_length 4 line (by omega)
+  have hgood : ∀ x ∈ b32L line, good x := by
+    intro x hx; obtain ⟨d, rfl⟩ := b32L_chr line x hx; exact chr_good d
+  have hgood2 : ∀ x ∈ enc20L c, good x := by
+    intro x hx; obtain ⟨d, rfl⟩ := enc20L_chr c x hx; exact chr_good d
+  have hnum : 0 < (decL (index + 1)).length := by
+    have := decL_ne_nil (index + 1); exact List.length_pos_iff.mpr this
+  unfold wordsM lineL
+  simp only [List.foldl_append, fold_sps, fold_tok _ (decL_good _), fold_sp]
+  simp only [List.nil_append, Nat.zero_add, hnum, ite_true]
+  have hg := fold_grp (b32L line) hcs hgood 8 0 (by norm_num) (by norm_num) (decL (index + 1))
+    [(decL (index + 1)).length]
+  simp only [Nat.mul_zero, List.drop_zero, Nat.zero_add] at hg
+  rw [grpL_step (b32L line) 0 (by norm_num) (by omega), List.append_assoc, List.foldl_append, fold_sp]
+  simp only [show ¬ (0 : Nat) > 0 by norm_num, ite_false, List.drop_zero, Nat.zero_add]
+  rw [hg]
+  have h32 : [32#u8, 32#u8] = [32#u8] ++ [32#u8] := rfl
+  rw [h32, List.foldl_append, fold_sp, fold_sp]
+  simp only [show (4 : Nat) > 0 by norm_num, ite_true, show ¬ (0 : Nat) > 0 by norm_num, ite_false]
+  rw [fold_tok _ hgood2]
+  have hc4 : (enc20L c).length = 4 := by simp [enc20L]
+  simp [hc4, List.replicate_succ]
+
 end KeyshareCode

@@ -635,42 +635,42 @@ pub struct ParsedLine {
     pub check: u32,
 }
 
-/// Parses a numbered line: an optional number (digits, optionally followed by
-/// `:` or `.`), then 36 characters (32 for the bytes and 4 for the checksum),
-/// ignoring spaces and hyphens.
-pub fn parse_line(input: &[u8]) -> Option<ParsedLine> {
-    let (ws, lens) = words(input);
-    if lens.is_empty() {
-        return None;
+/// The printed line number at the start of the words of a line, and how many
+/// bytes of `ws` it takes: the first word, if there are at least two words and
+/// it is digits optionally followed by `:` or `.` characters.
+pub fn line_number(ws: &[u8], lens: &[usize]) -> (Option<usize>, usize) {
+    if lens.len() < 2 {
+        return (None, 0);
     }
-    let mut number: Option<usize> = None;
-    let mut skip = 0;
-    if lens.len() > 1 {
-        let mut e = lens[0];
-        while e > 0 && (ws[e - 1] == b':' || ws[e - 1] == b'.') {
-            e -= 1;
-        }
-        if e > 0 {
-            let mut digits = true;
-            let mut i = 0;
-            while i < e {
-                if ws[i] < b'0' || ws[i] > b'9' {
-                    digits = false;
-                }
-                i += 1;
-            }
-            if digits {
-                let mut d: Vec<u8> = Vec::new();
-                let mut i = 0;
-                while i < e {
-                    d.push(ws[i]);
-                    i += 1;
-                }
-                number = parse_decimal(&d);
-                skip = lens[0];
-            }
-        }
+    let mut e = lens[0];
+    while e > 0 && (ws[e - 1] == b':' || ws[e - 1] == b'.') {
+        e -= 1;
     }
+    if e == 0 {
+        return (None, 0);
+    }
+    let mut digits = true;
+    let mut i = 0;
+    while i < e {
+        if ws[i] < b'0' || ws[i] > b'9' {
+            digits = false;
+        }
+        i += 1;
+    }
+    if !digits {
+        return (None, 0);
+    }
+    let mut d: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < e {
+        d.push(ws[i]);
+        i += 1;
+    }
+    (parse_decimal(&d), lens[0])
+}
+
+/// The bytes of `ws` from `skip` on, without hyphens.
+fn strip_hyphens(ws: &[u8], skip: usize) -> Vec<u8> {
     let mut chars: Vec<u8> = Vec::new();
     let mut i = skip;
     while i < ws.len() {
@@ -679,20 +679,35 @@ pub fn parse_line(input: &[u8]) -> Option<ParsedLine> {
         }
         i += 1;
     }
+    chars
+}
+
+/// `s[start .. start + len]`.
+fn slice_of(s: &[u8], start: usize, len: usize) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < len {
+        v.push(s[start + i]);
+        i += 1;
+    }
+    v
+}
+
+/// Parses a numbered line: an optional number (digits, optionally followed by
+/// `:` or `.`), then 36 characters (32 for the bytes and 4 for the checksum),
+/// ignoring spaces and hyphens.
+pub fn parse_line(input: &[u8]) -> Option<ParsedLine> {
+    let (ws, lens) = words(input);
+    if lens.is_empty() {
+        return None;
+    }
+    let (number, skip) = line_number(&ws, &lens);
+    let chars = strip_hyphens(&ws, skip);
     if chars.len() != 36 {
         return None;
     }
-    let mut body: Vec<u8> = Vec::new();
-    let mut tail: Vec<u8> = Vec::new();
-    let mut i = 0;
-    while i < 36 {
-        if i < 32 {
-            body.push(chars[i]);
-        } else {
-            tail.push(chars[i]);
-        }
-        i += 1;
-    }
+    let body = slice_of(&chars, 0, 32);
+    let tail = slice_of(&chars, 32, 4);
     let line = match b32_decode(&body) {
         Some(l) => l,
         None => return None,
