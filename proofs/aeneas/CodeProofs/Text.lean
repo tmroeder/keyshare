@@ -853,4 +853,157 @@ theorem parse_decimal_decL (s : Slice U8) (n : Nat) (hn : n < 10 ^ 12) (hmax : n
     (by rw [hs, valL_decL]; exact hmax) (by simp) (by simp [valL]) as ⟨r, w, hr, hw⟩
   exact ⟨w, hr, by rw [hw, hs, valL_decL]⟩
 
+/-! ### Words -/
+
+/-- Whitespace: space, tab, newline, carriage return, vertical tab, form feed. -/
+def isSp (c : U8) : Bool :=
+  decide (c = 32#u8) || decide (c = 9#u8) || decide (c = 10#u8) || decide (c = 13#u8) ||
+    decide (c = 11#u8) || decide (c = 12#u8)
+
+/-- Upper case. -/
+def up (c : U8) : U8 := if 97 ≤ c.val ∧ c.val ≤ 122 then posU8 (c.val - 32) else c
+
+theorem is_space_spec (c : U8) : keyshare_core.text.is_space c ⦃ b => b = isSp c ⦄ := by
+  unfold keyshare_core.text.is_space isSp
+  by_cases h1 : c = 32#u8
+  · subst h1; simp (config := {decide := true})
+  by_cases h2 : c = 9#u8
+  · subst h2; simp (config := {decide := true})
+  by_cases h3 : c = 10#u8
+  · subst h3; simp (config := {decide := true})
+  by_cases h4 : c = 13#u8
+  · subst h4; simp (config := {decide := true})
+  by_cases h5 : c = 11#u8
+  · subst h5; simp (config := {decide := true})
+  simp [h1, h2, h3, h4, h5]
+
+theorem upper_spec (c : U8) : keyshare_core.text.upper c ⦃ r => r = up c ⦄ := by
+  unfold keyshare_core.text.upper up
+  if h1 : c ≥ 97#u8 then
+    simp only [h1, ite_true]
+    if h2 : c ≤ 122#u8 then
+      simp only [h2, ite_true]
+      have : 97 ≤ c.val ∧ c.val ≤ 122 := by constructor <;> scalar_tac
+      step as ⟨r, hr⟩
+      rw [if_pos this]
+      apply UScalar.eq_of_val_eq; rw [hr, posU8_val _ (by omega)]; try simp
+    else
+      simp only [h2, ite_false, WP.spec_ok]
+      rw [if_neg (by intro h; apply h2; scalar_tac)]
+  else
+    simp only [h1, ite_false, WP.spec_ok]
+    rw [if_neg (by intro h; apply h1; scalar_tac)]
+
+/-- One step of splitting into words: (word bytes, word lengths, length of the
+current word). -/
+def wstep (st : List U8 × List Nat × Nat) (c : U8) : List U8 × List Nat × Nat :=
+  if isSp c then (if st.2.2 > 0 then (st.1, st.2.1 ++ [st.2.2], 0) else st)
+  else (st.1 ++ [up c], st.2.1, st.2.2 + 1)
+
+/-- The words of a line, upper-cased: their bytes one after another, and their
+lengths. -/
+def wordsM (line : List U8) : List U8 × List Nat :=
+  let st := line.foldl wstep ([], [], 0)
+  (st.1, if st.2.2 > 0 then st.2.1 ++ [st.2.2] else st.2.1)
+
+theorem words_loop_spec (line : Slice U8) (bytes : alloc.vec.Vec U8) (lens : alloc.vec.Vec Usize)
+    (cur i : Usize) (hi : i.val ≤ line.val.length)
+    (hb : bytes.val.length + (line.val.length - i.val) ≤ Usize.max)
+    (hl : lens.val.length + (line.val.length - i.val) ≤ Usize.max)
+    (hc : cur.val + (line.val.length - i.val) ≤ Usize.max) :
+    keyshare_core.text.words_loop line bytes lens cur i ⦃ r =>
+      (r.1.val, r.2.1.val.map (·.val), r.2.2.val) =
+        (line.val.drop i.val).foldl wstep (bytes.val, lens.val.map (·.val), cur.val) ⦄ := by
+  unfold keyshare_core.text.words_loop
+  if h : i < Slice.len line then
+    simp only [h, ite_true]
+    have hil : i.val < line.val.length := by simp at h; scalar_tac
+    step as ⟨c, hcv⟩
+    step with is_space_spec c as ⟨b, hb'⟩
+    have hdrop : line.val.drop i.val = c :: line.val.drop (i.val + 1) := by
+      rw [List.drop_eq_getElem_cons hil, hcv]
+    split
+    · rename_i hsp
+      have hs : isSp c = true := by rw [← hb']; exact hsp
+      split
+      · rename_i hcur
+        have : lens.val.length < Usize.max := by omega
+        step as ⟨lens2, hlens2⟩
+        step as ⟨i3, hi3⟩
+        step with words_loop_spec line bytes lens2 0#usize i3 (by omega) (by omega)
+          (by rw [hlens2]; simp; omega) (by simp; omega) as ⟨r, hr⟩
+        rw [hr, hdrop, List.foldl_cons, hi3]
+        simp only [wstep, hs, ite_true]
+        have : cur.val > 0 := by scalar_tac
+        simp [this, hlens2]
+      · rename_i hcur
+        simp only [Aeneas.Std.bind_ok]
+        step as ⟨i3, hi3⟩
+        step with words_loop_spec line bytes lens cur i3 (by omega) (by omega) (by omega) (by omega)
+          as ⟨r, hr⟩
+        rw [hr, hdrop, List.foldl_cons, hi3]
+        simp only [wstep, hs, ite_true]
+        have : ¬ cur.val > 0 := by scalar_tac
+        simp [this]
+    · rename_i hsp
+      have hs : isSp c = false := by simpa [hb'] using hsp
+      step with upper_spec c as ⟨u, hu⟩
+      have : bytes.val.length < Usize.max := by omega
+      step as ⟨bytes2, hbytes2⟩
+      step as ⟨cur2, hcur2⟩
+      step as ⟨i3, hi3⟩
+      step with words_loop_spec line bytes2 lens cur2 i3 (by omega) (by rw [hbytes2]; simp; omega)
+        (by omega) (by omega) as ⟨r, hr⟩
+      rw [hr, hdrop, List.foldl_cons, hi3]
+      simp only [wstep, hs, Bool.false_eq_true, ite_false]
+      simp [hbytes2, hcur2, hu]
+  else
+    simp only [h, ite_false, WP.spec_ok]
+    have : line.val.length ≤ i.val := by simp at h; scalar_tac
+    simp [List.drop_eq_nil_of_le this]
+termination_by line.val.length - i.val
+decreasing_by all_goals scalar_tac
+
+theorem wfold_bound : ∀ (xs : List U8) (st : List U8 × List Nat × Nat),
+    (xs.foldl wstep st).2.1.length + (xs.foldl wstep st).2.2 ≤ st.2.1.length + st.2.2 + xs.length := by
+  intro xs
+  induction xs with
+  | nil => intro st; simp
+  | cons c xs ih =>
+    intro st
+    rw [List.foldl_cons]
+    have := ih (wstep st c)
+    have hw : (wstep st c).2.1.length + (wstep st c).2.2 ≤ st.2.1.length + st.2.2 + 1 := by
+      unfold wstep
+      by_cases hs : isSp c
+      · by_cases hc : st.2.2 > 0
+        · simp only [hs, hc, ite_true]; simp
+        · simp only [hs, hc, ite_true, ite_false]; omega
+      · simp only [hs, Bool.false_eq_true, ite_false]; omega
+    simp only [List.length_cons]; omega
+
+/-- **`words`** splits a line into upper-cased words. -/
+theorem words_spec (line : Slice U8) (h : 2 * line.val.length + 2 ≤ Usize.max) :
+    keyshare_core.text.words line ⦃ r =>
+      r.1.val = (wordsM line.val).1 ∧ r.2.val.map (·.val) = (wordsM line.val).2 ⦄ := by
+  unfold keyshare_core.text.words
+  step with words_loop_spec line (alloc.vec.Vec.new U8) (alloc.vec.Vec.new Usize) 0#usize 0#usize
+    (by simp) (by simp <;> omega) (by simp <;> omega) (by simp <;> omega) as ⟨b, l, cur, hr⟩
+  have hr' : (b.val, l.val.map (·.val), cur.val) = line.val.foldl wstep ([], [], 0) := by
+    simpa using hr
+  have hlen : l.val.length + cur.val ≤ line.val.length := by
+    have hb := wfold_bound line.val ([], [], 0)
+    rw [← hr'] at hb; simpa using hb
+  simp only [wordsM]
+  rw [← hr']
+  split
+  · rename_i hc
+    have : l.val.length < Usize.max := by omega
+    step as ⟨l1, hl1⟩
+    have hcv : cur.val > 0 := by scalar_tac
+    simp [hl1, hcv]
+  · rename_i hc
+    have hcv : ¬ cur.val > 0 := by scalar_tac
+    simp [hcv]
+
 end KeyshareCode
