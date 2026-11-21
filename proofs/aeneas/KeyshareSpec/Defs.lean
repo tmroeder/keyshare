@@ -126,6 +126,23 @@ structure PrimitivesOk {P : Type} (inst : keyshare_core.container.Primitives P) 
   aes : ∀ k b, inst.aes256_block p k b ⦃ v => v.val.length = 16 ⦄
   hmac : ∀ k m, inst.hmac_sha512 p k m ⦃ v => v.val.length = 64 ⦄
 
+/-! ## The printed text format -/
+
+/-- What the text code assumes of SHA-512 (implemented with RustCrypto in
+`src/crypto.rs`): it never fails and returns 64 bytes. -/
+def HashOk {H : Type} (inst : keyshare_core.text.Hash H) (hash : H) : Prop :=
+  ∀ m, inst.sha512 hash m ⦃ d => d.val.length = 64 ⦄
+
+/-- Where numbered line `i` (counting from 0) is among the lines of a file:
+after the header line, with an empty line between blocks of `k + p` lines. -/
+def numberedAt (k p i : Nat) : Nat := 1 + i + i / (k + p)
+
+/-- How many of block `b`'s numbered lines of the file `out` appear in
+`input`. -/
+def keptIn (out input : List (List U8)) (bytes k p b : Nat) : Nat :=
+  ((List.range (blockData bytes k b + p)).filter
+    (fun q => decide (out.getD (numberedAt k p (b * (k + p) + q)) [] ∈ input))).length
+
 /-! ## Probability, for a real random number generator -/
 
 /-- A probability distribution on a finite type: non-negative weights that

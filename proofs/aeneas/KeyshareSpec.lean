@@ -5,8 +5,10 @@
   theorem below is a statement about the Rust functions in `core/src/`, as
   translated to Lean by Aeneas: `split_shamir`, `split_xor` and `combine`
   (secret sharing), `fec::encode` and `fec::decode` (the error-correcting
-  line code of the printed format), and `container::seal` and
-  `container::open` (the encrypted file). The proofs live elsewhere
+  line code of the printed format), `text::encode` and `text::decode` (the
+  printed format itself: header line, base32 lines with numbers and
+  checksums), and `container::seal` and `container::open` (the encrypted
+  file). The proofs live elsewhere
   (`CodeProofs/`); Lean
   checks that they prove exactly these statements. At the end, the build
   fails if any of these theorems depends on an unproved assumption (`sorry`)
@@ -25,15 +27,18 @@
     once per GF(2^8) law (associativity of multiplication, and so on) to
     check it over all 256 or 65536 or 16777216 byte combinations.
   * `Usize.max` is 2^64 - 1: keyshare runs on 64-bit targets.
-  * AES-256 and HMAC-SHA512 (RustCrypto): only that they return 16 and 64
-    bytes (`PrimitivesOk`) for the theorems below; their cryptographic
-    strength for confidentiality and integrity.
+  * AES-256, HMAC-SHA512 and SHA-512 (RustCrypto): only that they return
+    16, 64 and 64 bytes (`PrimitivesOk`, `HashOk`) for the theorems below;
+    the cryptographic strength of AES and HMAC for confidentiality and
+    integrity.
   * The thin layer in `src/` that is not proved: reading `/dev/urandom` into
-    the randomness buffers (`src/sharing.rs`), file I/O, the text of the
-    printed format (header, base32, line checksums: `src/armor.rs`), and the
-    reading of Go-version files (`src/gocompat.rs`).
+    the randomness buffers (`src/sharing.rs`), file I/O, splitting a file
+    into lines and the `#` instruction comments (`src/armor.rs`), the
+    command line (`src/cli.rs`), and the reading of Go-version files
+    (`src/gocompat.rs`).
 -/
 import CodeProofs.Top
+import CodeProofs.TextDecode
 import KeyshareSpec.Defs
 
 open Aeneas Aeneas.Std Result
@@ -301,6 +306,55 @@ theorem pipeline {P : Type} (inst : keyshare_core.container.Primitives P) (p : P
               ∃ v, o = .Ok v ∧ v.val = plaintext.val ⦄ ⦄ ⦄ ⦄ :=
   KeyshareCode.pipeline_proof inst p hp plaintext material id iv coeffs t n hm hid hiv hsize hvalid
 
+/-! ## The printed text format
+
+`text::encode inst hash h payload` prints a file: the header line (what the
+file holds, its id, the layout, and a 20-bit checksum), then the lines that
+`fec::encode` makes, each as its number, 32 base32 characters and a 4-character
+checksum of the header, the number and the line, with an empty line between
+blocks, then the header line again. The file is returned as its lines one
+after another (`bytes`), with their lengths (`lens`). `inst hash` supplies
+SHA-512 (RustCrypto, in `src/crypto.rs`); the theorems hold for any hash
+satisfying `HashOk`.
+-/
+
+/-- **A header line reads back as the header.** -/
+theorem header_round_trip {H : Type} (inst : keyshare_core.text.Hash H) (hash : H)
+    (hh : HashOk inst hash) (h : keyshare_core.text.Header)
+    (hv : keyshare_core.text.header_valid h = ok true) :
+    keyshare_core.text.render_header inst hash h ⦃ r =>
+      keyshare_core.text.parse_header inst hash (alloc.vec.Vec.deref r) ⦃ res => res = .Ok h ⦄ ⦄ :=
+  KeyshareCode.header_round_trip_proof inst hash hh h hv
+
+/-- **A printed file reads back, from any lines that keep enough of it.**
+`encode` prints the file as the lines `out`. Give `decode` any lines `input`
+(as `inB` and `inL`) such that
+* each line is empty, a comment (starting with `#`), or a line of `out` —
+  in any order, with any repeats;
+* the header line (`out`'s first line) is among them;
+* in each block, at least as many of its numbered lines are among them as
+  the block has data lines (`keptIn`; `numberedAt` gives where numbered line
+  `i` is in `out`).
+
+Then `decode` returns the header and the payload. -/
+theorem text_round_trip {H : Type} (inst : keyshare_core.text.Hash H) (hash : H)
+    (hh : HashOk inst hash) (h : keyshare_core.text.Header) (payload : Slice U8)
+    (hv : keyshare_core.text.header_valid h = ok true) (hpl : payload.length = h.bytes.val)
+    (hsize : 1280 * (h.bytes.val + 20) + 400 ≤ Usize.max) :
+    keyshare_core.text.encode inst hash h payload ⦃ r =>
+      ∃ (bytes : alloc.vec.Vec U8) (lens : alloc.vec.Vec Usize) (out : List (List U8)),
+      r = some (bytes, lens) ∧ bytes.val = out.flatten ∧ lens.val.map (·.val) = out.map List.length ∧
+      ∀ (input : List (List U8)) (inB : Slice U8) (inL : Slice Usize),
+        inB.val = input.flatten → inL.val.map (·.val) = input.map List.length →
+        2 * inB.length + 2 ≤ Usize.max →
+        (∀ l ∈ input, l = [] ∨ l.head? = some 35#u8 ∨ l ∈ out) →
+        out.getD 0 [] ∈ input →
+        (∀ b < numBlocks h.bytes.val h.k.val,
+          blockData h.bytes.val h.k.val b ≤ keptIn out input h.bytes.val h.k.val h.p.val b) →
+        keyshare_core.text.decode inst hash inB inL ⦃ res =>
+          ∃ d, res = .Ok d ∧ d.header = h ∧ d.fec.payload.val = payload.val ⦄ ⦄ :=
+  KeyshareCode.text_round_trip_proof inst hash hh h payload hv hpl hsize
+
 end KeyshareSpec
 
 /-! ## Axiom check
@@ -336,3 +390,4 @@ elab "#assert_trusted " ids:ident* : command => do
   KeyshareSpec.split_xor_shape KeyshareSpec.xor_round_trip KeyshareSpec.xor_secrecy
   KeyshareSpec.xor_secrecy_rng KeyshareSpec.fec_round_trip KeyshareSpec.fec_corrupted
   KeyshareSpec.container_round_trip KeyshareSpec.container_canonical KeyshareSpec.pipeline
+  KeyshareSpec.header_round_trip KeyshareSpec.text_round_trip

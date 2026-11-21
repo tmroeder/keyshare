@@ -68,8 +68,10 @@ assumption), file formats, I/O and the CLI.
 **To review: `aeneas/KeyshareSpec.lean` and `aeneas/KeyshareSpec/Defs.lean`.**
 They state what the Rust core does, in terms of the translated functions
 themselves: `split_shamir`, `split_xor` and `combine` (secret sharing),
-`fec::encode` and `fec::decode` (the printed format's line code), and
-`container::seal` and `container::open` (the encrypted file):
+`fec::encode` and `fec::decode` (the printed format's line code),
+`text::encode` and `text::decode` (the printed format: header line, base32
+lines with numbers and checksums), and `container::seal` and
+`container::open` (the encrypted file):
 
 | Theorem | Says |
 |---|---|
@@ -83,6 +85,8 @@ themselves: `split_shamir`, `split_xor` and `combine` (secret sharing),
 | `container_round_trip` | `open` returns the plaintext of anything `seal` produced, for any AES-256 and HMAC-SHA512 that return 16 and 64 bytes |
 | `container_canonical` | anything `open` accepts is, byte for byte, `seal` of what it returns, with the id and IV it carries; so forging needs an HMAC forgery |
 | `pipeline` | seal, split the key material, combine any `t` shares, open: the plaintext |
+| `header_round_trip` | a rendered header line parses back to the same header |
+| `text_round_trip` | from any lines of a printed file (any order, repeats, empty and `#` lines allowed) that keep a header line and, in each block, as many numbered lines as data lines, `text::decode` returns the header and the payload |
 
 The file ends with a check that fails the build if any of these theorems
 depends on `sorry` or on an axiom beyond Lean's standard three and the
@@ -92,7 +96,17 @@ GF(2^8) `native_decide` checks. The proofs behind them are in
 Berlekamp–Welch decoding), `CodeProofs/Fec.lean` (the line code: block
 layout, encoding as a pure model, decoding with erasures and with wrong
 lines), `CodeProofs/Container.lean` (key derivation, counter mode, layout,
-tag check), and `CodeProofs/Top.lean`.
+tag check), `CodeProofs/Text.lean` (base32, decimal numbers, words,
+numbered lines), `CodeProofs/TextHeader.lean` (the header line),
+`CodeProofs/TextFile.lean` (collecting lines, printing a file),
+`CodeProofs/TextDecode.lean` (reading a file), and `CodeProofs/Top.lean`.
+
+What is still trusted outside Lean: Aeneas/Charon and rustc, `native_decide`
+for the GF(2^8) tables, that AES-256, HMAC-SHA512 and SHA-512 return 16, 64
+and 64 bytes (and the cryptographic strength of AES and HMAC), and the thin
+unproved layer in `../src`: reading `/dev/urandom`, file I/O, splitting a
+file into lines, the `#` instruction comments, the command line, and reading
+Go-version files.
 
 The rest of this section describes the building blocks.
 

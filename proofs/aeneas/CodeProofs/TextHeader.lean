@@ -183,7 +183,7 @@ def HdrSmall (h : keyshare_core.text.Header) : Prop :=
   h.id.val.length = 5 ∧ h.bytes.val < 10 ^ 12 ∧ h.k.val < 10 ^ 12 ∧ h.p.val < 10 ^ 12
 
 theorem canonical_spec (h : keyshare_core.text.Header) (hs : HdrSmall h) :
-    keyshare_core.text.canonical h ⦃ r => r.val = canonL h ∧ r.val.length ≤ 200 ⦄ := by
+    keyshare_core.text.canonical h ⦃ r => r.val = canonL h ∧ r.val.length ≤ 150 ⦄ := by
   obtain ⟨hid, hb, hk, hp⟩ := hs
   unfold keyshare_core.text.canonical
   have hmax : 1000 ≤ Usize.max := by scalar_tac
@@ -1061,7 +1061,7 @@ theorem header_check_spec (hh : HashOk inst hash) (h : keyshare_core.text.Header
 theorem render_header_spec (hh : HashOk inst hash) (h : keyshare_core.text.Header) (hs : HdrSmall h) :
     keyshare_core.text.render_header inst hash h ⦃ r => ∃ c : U32,
       keyshare_core.text.header_check inst hash h = ok c ∧ c.val < 2 ^ 20 ∧
-      r.val = headerL h c.val ∧ r.val.length ≤ 220 ⦄ := by
+      r.val = headerL h c.val ∧ r.val.length ≤ 200 ⦄ := by
   unfold keyshare_core.text.render_header
   have hmax : 1000 ≤ Usize.max := by scalar_tac
   step with canonical_spec h hs as ⟨o, ho, hol⟩
@@ -1078,7 +1078,7 @@ theorem render_header_spec (hh : HashOk inst hash) (h : keyshare_core.text.Heade
 
 theorem headerL_length (hh : HashOk inst hash) (h : keyshare_core.text.Header) (hs : HdrSmall h)
     (cc : U32) (hcc : keyshare_core.text.header_check inst hash h = ok cc) :
-    (headerL h cc.val).length ≤ 220 := by
+    (headerL h cc.val).length ≤ 200 := by
   obtain ⟨r, _, hr⟩ := spec_ok (render_header_spec inst hash hh h hs)
   obtain ⟨c', hc', _, hrv, hrl⟩ := hr
   rw [hcc] at hc'
@@ -1115,7 +1115,7 @@ theorem parse_header_headerL (hh : HashOk inst hash) (h : keyshare_core.text.Hea
       rw [hll, hTl]; split <;> simp
     simpa [hne] using hb
   simp only [hbf, Bool.false_eq_true, ite_false]
-  have hfl : (toksC h cc.val).flatten.length ≤ 220 := by
+  have hfl : (toksC h cc.val).flatten.length ≤ 200 := by
     have := flatten_le_joinSp (toksC h cc.val)
     rw [← headerL_toksC] at this; omega
   have hsum : (lens.val.map (·.val)).sum ≤ Usize.max := by
