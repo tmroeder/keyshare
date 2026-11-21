@@ -3152,19 +3152,19 @@ partial_fixpoint
     Visibility: public -/
 @[rust_loop]
 def text.b32_encode_loop0_loop1
-  (out : alloc.vec.Vec Std.U8) (v : Std.U64) (j : Std.I32) :
+  (out : alloc.vec.Vec Std.U8) (v : Std.U64) (j : Std.U32) :
   Result (alloc.vec.Vec Std.U8)
   := do
-  if j < 8#i32
+  if j < 8#u32
   then
-    let i ← 5#i32 * j
-    let i1 ← 35#i32 - i
+    let i ← 5#u32 * j
+    let i1 ← 35#u32 - i
     let i2 ← v >>> i1
     let i3 ← lift (i2 &&& 31#u64)
     let i4 ← lift (UScalar.cast .U8 i3)
     let i5 ← text.b32_char i4
     let out1 ← alloc.vec.Vec.push out i5
-    let j1 ← j + 1#i32
+    let j1 ← j + 1#u32
     text.b32_encode_loop0_loop1 out1 v j1
   else ok out
 partial_fixpoint
@@ -3182,7 +3182,7 @@ def text.b32_encode_loop0
   if i <= i1
   then
     let v ← text.b32_encode_loop0_loop0 bytes g 0#u64 0#usize
-    let out1 ← text.b32_encode_loop0_loop1 out v 0#i32
+    let out1 ← text.b32_encode_loop0_loop1 out v 0#u32
     let g1 ← g + 5#usize
     text.b32_encode_loop0 bytes out1 g1
   else ok out
@@ -3230,18 +3230,18 @@ def text.decode_group
     Source: 'core/src/text.rs', lines 126:4-129:5 -/
 @[rust_loop]
 def text.push_group_loop
-  (out : alloc.vec.Vec Std.U8) (v : Std.U64) (i : Std.I32) :
+  (out : alloc.vec.Vec Std.U8) (v : Std.U64) (i : Std.U32) :
   Result (alloc.vec.Vec Std.U8)
   := do
-  if i < 5#i32
+  if i < 5#u32
   then
-    let i1 ← 8#i32 * i
-    let i2 ← 32#i32 - i1
+    let i1 ← 8#u32 * i
+    let i2 ← 32#u32 - i1
     let i3 ← v >>> i2
     let i4 ← lift (i3 &&& 255#u64)
     let i5 ← lift (UScalar.cast .U8 i4)
     let out1 ← alloc.vec.Vec.push out i5
-    let i6 ← i + 1#i32
+    let i6 ← i + 1#u32
     text.push_group_loop out1 v i6
   else ok out
 partial_fixpoint
@@ -3253,7 +3253,7 @@ def text.push_group
   (out : alloc.vec.Vec Std.U8) (v : Std.U64) :
   Result (alloc.vec.Vec Std.U8)
   := do
-  text.push_group_loop out v 0#i32
+  text.push_group_loop out v 0#u32
 
 /-- [keyshare_core::text::b32_decode]: loop 0:
     Source: 'core/src/text.rs', lines 140:4-148:1
@@ -3292,19 +3292,19 @@ def text.b32_decode
     Visibility: public -/
 @[rust_loop]
 def text.encode20_loop
-  (v : Std.U32) (out : alloc.vec.Vec Std.U8) (j : Std.I32) :
+  (v : Std.U32) (out : alloc.vec.Vec Std.U8) (j : Std.U32) :
   Result (alloc.vec.Vec Std.U8)
   := do
-  if j < 4#i32
+  if j < 4#u32
   then
-    let i ← 5#i32 * j
-    let i1 ← 15#i32 - i
+    let i ← 5#u32 * j
+    let i1 ← 15#u32 - i
     let i2 ← v >>> i1
     let i3 ← lift (i2 &&& 31#u32)
     let i4 ← lift (UScalar.cast .U8 i3)
     let i5 ← text.b32_char i4
     let out1 ← alloc.vec.Vec.push out i5
-    let j1 ← j + 1#i32
+    let j1 ← j + 1#u32
     text.encode20_loop v out1 j1
   else ok out
 partial_fixpoint
@@ -3314,7 +3314,7 @@ partial_fixpoint
     Visibility: public -/
 @[reducible]
 def text.encode20 (v : Std.U32) : Result (alloc.vec.Vec Std.U8) := do
-  text.encode20_loop v (alloc.vec.Vec.new Std.U8) 0#i32
+  text.encode20_loop v (alloc.vec.Vec.new Std.U8) 0#u32
 
 /-- [keyshare_core::text::decode20]: loop 0:
     Source: 'core/src/text.rs', lines 168:4-176:1

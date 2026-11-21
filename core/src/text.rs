@@ -96,7 +96,7 @@ pub fn b32_encode(bytes: &[u8]) -> Vec<u8> {
             v = (v << 8) | bytes[g + i] as u64;
             i += 1;
         }
-        let mut j = 0;
+        let mut j: u32 = 0;
         while j < 8 {
             out.push(b32_char(((v >> (35 - 5 * j)) & 31) as u8));
             j += 1;
@@ -122,7 +122,7 @@ fn decode_group(chars: &[u8], g: usize) -> Option<u64> {
 
 /// Appends the 5 bytes of the 40-bit value `v`.
 fn push_group(out: &mut Vec<u8>, v: u64) {
-    let mut i = 0;
+    let mut i: u32 = 0;
     while i < 5 {
         out.push(((v >> (32 - 8 * i)) & 255) as u8);
         i += 1;
@@ -150,7 +150,7 @@ pub fn b32_decode(chars: &[u8]) -> Option<Vec<u8>> {
 /// A 20-bit value as 4 characters.
 pub fn encode20(v: u32) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
-    let mut j = 0;
+    let mut j: u32 = 0;
     while j < 4 {
         out.push(b32_char(((v >> (15 - 5 * j)) & 31) as u8));
         j += 1;
