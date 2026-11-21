@@ -274,15 +274,9 @@ pub fn format_id(id: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The header without ` CHECK=...`.
-pub fn canonical(h: &Header) -> Vec<u8> {
-    let mut out = from_bytes(b"KEYSHARE-2 ");
-    if h.share {
-        append(&mut out, b"SHARE ID=");
-    } else {
-        append(&mut out, b"CIPHERTEXT ID=");
-    }
-    append(&mut out, &format_id(&h.id));
+/// `" X=x N=n T=t"` for a share; nothing for a ciphertext.
+fn share_part(h: &Header) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
     if h.share {
         append(&mut out, b" X=");
         append(&mut out, &decimal(h.x as usize));
@@ -291,6 +285,25 @@ pub fn canonical(h: &Header) -> Vec<u8> {
         append(&mut out, b" T=");
         append(&mut out, &decimal(h.t as usize));
     }
+    out
+}
+
+/// `"SHARE"` or `"CIPHERTEXT"`.
+fn kind_word(h: &Header) -> Vec<u8> {
+    if h.share {
+        from_bytes(b"SHARE")
+    } else {
+        from_bytes(b"CIPHERTEXT")
+    }
+}
+
+/// The header without ` CHECK=...`.
+pub fn canonical(h: &Header) -> Vec<u8> {
+    let mut out = from_bytes(b"KEYSHARE-2 ");
+    append(&mut out, &kind_word(h));
+    append(&mut out, b" ID=");
+    append(&mut out, &format_id(&h.id));
+    append(&mut out, &share_part(h));
     append(&mut out, b" BYTES=");
     append(&mut out, &decimal(h.bytes));
     append(&mut out, b" LINES=");
@@ -452,121 +465,138 @@ pub enum HeaderError {
     Checksum,
 }
 
-/// Parses a header line. The fields must be in the order they are printed.
-pub fn parse_header<H: Hash>(hash: &H, line: &[u8]) -> Result<Header, HeaderError> {
-    let (ws, lens) = words(line);
-    let n = lens.len();
-    if n == 0 {
-        return Err(HeaderError::NotHeader);
-    }
+/// The start of each word in the bytes of all words.
+fn starts_of(lens: &[usize]) -> Vec<usize> {
     let mut starts: Vec<usize> = Vec::new();
     let mut s = 0;
     let mut i = 0;
-    while i < n {
+    while i < lens.len() {
         starts.push(s);
         s += lens[i];
         i += 1;
     }
-    match field(&ws, starts[0], lens[0], b"KEYSHARE-2") {
-        Some(rest) => {
-            if !rest.is_empty() {
-                return Err(HeaderError::NotHeader);
-            }
-        }
-        None => return Err(HeaderError::NotHeader),
+    starts
+}
+
+/// The value of field `name` in word `w`.
+fn field_at(ws: &[u8], starts: &[usize], lens: &[usize], w: usize, name: &[u8]) -> Option<Vec<u8>> {
+    field(ws, starts[w], lens[w], name)
+}
+
+/// A decimal field.
+fn num_at(ws: &[u8], starts: &[usize], lens: &[usize], w: usize, name: &[u8]) -> Option<usize> {
+    match field_at(ws, starts, lens, w, name) {
+        Some(v) => parse_decimal(&v),
+        None => None,
     }
-    if n < 2 {
-        return Err(HeaderError::BadField);
+}
+
+/// A decimal field of at most 255.
+fn byte_at(ws: &[u8], starts: &[usize], lens: &[usize], w: usize, name: &[u8]) -> Option<u8> {
+    match num_at(ws, starts, lens, w, name) {
+        Some(d) => byte_value(d),
+        None => None,
     }
-    let share = match field(&ws, starts[1], lens[1], b"SHARE") {
+}
+
+/// Whether a word is exactly `name`.
+fn word_is(ws: &[u8], starts: &[usize], lens: &[usize], w: usize, name: &[u8]) -> bool {
+    match field_at(ws, starts, lens, w, name) {
         Some(rest) => rest.is_empty(),
         None => false,
-    };
-    let cipher = match field(&ws, starts[1], lens[1], b"CIPHERTEXT") {
-        Some(rest) => rest.is_empty(),
-        None => false,
-    };
-    if !share && !cipher {
-        return Err(HeaderError::BadField);
     }
-    let want = if share { 9 } else { 6 };
-    if n != want {
-        return Err(HeaderError::BadField);
+}
+
+/// `X`, `N` and `T` of a share (zeros for a ciphertext).
+fn share_fields(ws: &[u8], starts: &[usize], lens: &[usize], share: bool) -> Option<(u8, u8, u8)> {
+    if !share {
+        return Some((0, 0, 0));
     }
-    let id = match field(&ws, starts[2], lens[2], b"ID=") {
+    let x = match byte_at(ws, starts, lens, 3, b"X=") {
+        Some(b) => b,
+        None => return None,
+    };
+    let n = match byte_at(ws, starts, lens, 4, b"N=") {
+        Some(b) => b,
+        None => return None,
+    };
+    let t = match byte_at(ws, starts, lens, 5, b"T=") {
+        Some(b) => b,
+        None => return None,
+    };
+    Some((x, n, t))
+}
+
+/// The header fields and the checksum, from the words of a header line of the
+/// given kind (with the right number of words).
+fn parse_fields(ws: &[u8], starts: &[usize], lens: &[usize], share: bool) -> Option<(Header, u32)> {
+    let id = match field_at(ws, starts, lens, 2, b"ID=") {
         Some(v) => match parse_id(&v) {
             Some(id) => id,
-            None => return Err(HeaderError::BadField),
+            None => return None,
         },
-        None => return Err(HeaderError::BadField),
+        None => return None,
     };
-    let mut x: u8 = 0;
-    let mut nn: u8 = 0;
-    let mut t: u8 = 0;
-    let mut w = 3;
-    if share {
-        x = match field(&ws, starts[3], lens[3], b"X=") {
-            Some(v) => match parse_decimal(&v) {
-                Some(d) => match byte_value(d) {
-                    Some(b) => b,
-                    None => return Err(HeaderError::BadField),
-                },
-                None => return Err(HeaderError::BadField),
-            },
-            None => return Err(HeaderError::BadField),
-        };
-        nn = match field(&ws, starts[4], lens[4], b"N=") {
-            Some(v) => match parse_decimal(&v) {
-                Some(d) => match byte_value(d) {
-                    Some(b) => b,
-                    None => return Err(HeaderError::BadField),
-                },
-                None => return Err(HeaderError::BadField),
-            },
-            None => return Err(HeaderError::BadField),
-        };
-        t = match field(&ws, starts[5], lens[5], b"T=") {
-            Some(v) => match parse_decimal(&v) {
-                Some(d) => match byte_value(d) {
-                    Some(b) => b,
-                    None => return Err(HeaderError::BadField),
-                },
-                None => return Err(HeaderError::BadField),
-            },
-            None => return Err(HeaderError::BadField),
-        };
-        w = 6;
-    }
-    let bytes = match field(&ws, starts[w], lens[w], b"BYTES=") {
-        Some(v) => match parse_decimal(&v) {
-            Some(d) => d,
-            None => return Err(HeaderError::BadField),
-        },
-        None => return Err(HeaderError::BadField),
+    let (x, n, t) = match share_fields(ws, starts, lens, share) {
+        Some(f) => f,
+        None => return None,
     };
-    let (k, p) = match field(&ws, starts[w + 1], lens[w + 1], b"LINES=") {
+    let w = if share { 6 } else { 3 };
+    let bytes = match num_at(ws, starts, lens, w, b"BYTES=") {
+        Some(d) => d,
+        None => return None,
+    };
+    let (k, p) = match field_at(ws, starts, lens, w + 1, b"LINES=") {
         Some(v) => match parse_lines_field(&v) {
             Some(kp) => kp,
-            None => return Err(HeaderError::BadField),
+            None => return None,
         },
-        None => return Err(HeaderError::BadField),
+        None => return None,
     };
-    let check = match field(&ws, starts[w + 2], lens[w + 2], b"CHECK=") {
+    let check = match field_at(ws, starts, lens, w + 2, b"CHECK=") {
         Some(v) => match decode20(&v) {
             Some(c) => c,
-            None => return Err(HeaderError::BadField),
+            None => return None,
         },
-        None => return Err(HeaderError::BadField),
+        None => return None,
     };
-    let h = Header {
-        share,
-        x,
-        n: nn,
-        t,
-        id,
-        bytes,
-        k,
-        p,
+    Some((
+        Header {
+            share,
+            x,
+            n,
+            t,
+            id,
+            bytes,
+            k,
+            p,
+        },
+        check,
+    ))
+}
+
+/// Parses a header line. The fields must be in the order they are printed.
+pub fn parse_header<H: Hash>(hash: &H, line: &[u8]) -> Result<Header, HeaderError> {
+    let (ws, lens) = words(line);
+    if lens.is_empty() {
+        return Err(HeaderError::NotHeader);
+    }
+    let starts = starts_of(&lens);
+    if !word_is(&ws, &starts, &lens, 0, b"KEYSHARE-2") {
+        return Err(HeaderError::NotHeader);
+    }
+    if lens.len() < 2 {
+        return Err(HeaderError::BadField);
+    }
+    let share = word_is(&ws, &starts, &lens, 1, b"SHARE");
+    let cipher = word_is(&ws, &starts, &lens, 1, b"CIPHERTEXT");
+    let want = if share { 9 } else { 6 };
+    if !(share || cipher) || lens.len() != want {
+        return Err(HeaderError::BadField);
+    }
+    let (h, check) = match parse_fields(&ws, &starts, &lens, share) {
+        Some(r) => r,
+        None => return Err(HeaderError::BadField),
     };
     if !header_valid(&h) {
         return Err(HeaderError::OutOfRange);
