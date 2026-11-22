@@ -28,6 +28,12 @@ USAGE:
       files of the Go version of keyshare (--threshold is optional for those;
       --legacy is needed for files from before its HMAC fix).
 
+  keyshare recover [--plain] [OUTPUT]
+      A guided, step-by-step recovery for anyone: type in (or load from
+      files) the shares and the ciphertext, with every line checked as it is
+      entered, then save the recovered file. Start here if you are not sure
+      what to do.
+
   keyshare type [--force] OUTPUT
       Type in a printed share or ciphertext line by line. Each line is checked
       as you enter it; press Enter on an unreadable line to skip it. Stops
@@ -122,7 +128,7 @@ impl Args {
 }
 
 /// Writes a file with mode 0600, refusing to overwrite unless `force`.
-fn write_file(path: &str, data: &[u8], force: bool) -> Result<()> {
+pub(crate) fn write_file(path: &str, data: &[u8], force: bool) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut o = std::fs::OpenOptions::new();
     o.write(true).mode(0o600);
@@ -150,14 +156,14 @@ fn read_file(path: &str) -> Result<Zeroizing<Vec<u8>>> {
 }
 
 /// A file as loaded from disk.
-enum Loaded {
+pub(crate) enum Loaded {
     /// A KEYSHARE-2 file, repaired.
     Armored(armor::Decoded),
     /// A base64 file from the Go version.
     Go(Zeroizing<Vec<u8>>),
 }
 
-fn load(path: &str) -> Result<Loaded> {
+pub(crate) fn load(path: &str) -> Result<Loaded> {
     let raw = read_file(path)?;
     let text =
         std::str::from_utf8(&raw).map_err(|_| Error::Format(format!("{path}: not a text file")))?;
@@ -186,7 +192,7 @@ fn list(v: &[usize]) -> String {
         .join(", ")
 }
 
-fn describe_report(path: &str, r: &Report) -> Option<String> {
+pub(crate) fn describe_report(path: &str, r: &Report) -> Option<String> {
     let mut parts = Vec::new();
     if !r.missing.is_empty() {
         parts.push(format!("rebuilt unreadable line(s) {}", list(&r.missing)));
@@ -207,6 +213,7 @@ pub fn run(args: &[String], io: &mut Io) -> i32 {
         "encrypt" => encrypt(rest, io, &mut OsRandom),
         "decrypt" => decrypt(rest, io),
         "type" => type_in(rest, io),
+        "recover" => crate::recover::recover(rest, io),
         "check" => check(rest, io),
         "repair" => repair(rest, io),
         "print" => print_pages(rest, io),
@@ -434,7 +441,7 @@ fn decrypt(args: &[String], io: &mut Io) -> Result<i32> {
     Ok(0)
 }
 
-fn read_line(io: &mut Io, prompt: &str) -> Result<String> {
+pub(crate) fn read_line(io: &mut Io, prompt: &str) -> Result<String> {
     write!(io.stdout, "{prompt}")?;
     io.stdout.flush()?;
     let mut s = String::new();

@@ -407,3 +407,109 @@ fn check_reports() {
     assert_eq!(code, 0);
     assert_eq!(out.matches(": OK").count(), 2, "{out}");
 }
+
+/// The numbered lines of a printed file, without their numbers.
+fn line_bodies(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|l| l.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+        .map(|l| l.trim_start().split_once(' ').unwrap().1.trim().to_string())
+        .collect()
+}
+
+#[test]
+fn recover_wizard_typed_and_loaded() {
+    let s = Setup::new(300, &["--shares", "5", "--threshold", "3"]);
+    let share3 = std::fs::read_to_string(s.share(3)).unwrap();
+    let lines = line_bodies(&share3);
+    let mut typo = lines[1].clone();
+    typo.replace_range(0..1, if typo.starts_with('Z') { "Y" } else { "Z" });
+    let out = s.dir.path("recovered");
+    let input = [
+        String::new(),
+        header_line(&share3),
+        String::new(),                         // skip line 1
+        typo,                                  // rejected
+        lines[1].to_lowercase().replace(' ', ""), // line 2, lowercase, no spaces
+        lines[2].clone(),
+        String::new(),                         // "press Enter"
+        format!("'{}'", s.share(5)),           // a dragged-in file
+        String::new(),
+        s.ct(),                                // a ciphertext where a share is wanted
+        s.share(1),
+        s.ct(),
+    ]
+    .join("\n")
+        + "\n";
+    let (code, stdout, err) = run(&["recover", "--plain", &out], &input);
+    assert_eq!(code, 0, "{stdout}{err}");
+    assert!(stdout.contains("doesn't check out"), "{stdout}");
+    assert!(stdout.contains("That is the ciphertext, not a share"), "{stdout}");
+    assert_eq!(std::fs::read(&out).unwrap(), s.plaintext);
+}
+
+#[test]
+fn recover_wizard_finds_a_bad_share() {
+    let s = Setup::new(300, &["--shares", "5", "--threshold", "3"]);
+    // Alter share 2's bytes and print it again, with valid checksums: the
+    // damage is invisible until the shares are combined.
+    let text = std::fs::read_to_string(s.share(2)).unwrap();
+    let mut d = keyshare::armor::decode(&text).unwrap();
+    d.payload[7] ^= 0x5a;
+    let bad = s.dir.path("bad2.txt");
+    std::fs::write(&bad, keyshare::armor::encode(&d.header, &d.payload)).unwrap();
+    let out = s.dir.path("recovered");
+    let input = [
+        String::new(),
+        bad,
+        String::new(),
+        s.share(1),
+        String::new(),
+        s.share(3),
+        s.ct(),
+        "yes".into(),
+        s.share(4),
+        "yes".into(),
+        s.share(5),
+    ]
+    .join("\n")
+        + "\n";
+    let (code, stdout, err) = run(&["recover", "--plain", &out], &input);
+    assert_eq!(code, 0, "{stdout}{err}");
+    assert!(stdout.contains("don't fit together"), "{stdout}");
+    assert!(stdout.contains("Share(s) 2 had errors"), "{stdout}");
+    assert_eq!(std::fs::read(&out).unwrap(), s.plaintext);
+}
+
+#[test]
+fn recover_wizard_rejects_wrong_pages() {
+    let s = Setup::new(100, &["--shares", "3", "--threshold", "2"]);
+    let other = Setup::new(100, &["--shares", "3", "--threshold", "2"]);
+    let out = s.dir.path("recovered");
+    let input = [
+        String::new(),
+        "KEYSHARE-2 SHARE this is not right".into(),
+        s.share(1),
+        String::new(),
+        s.share(1),           // the same share again
+        other.share(2),       // another set
+        s.share(3),
+        s.ct(),
+    ]
+    .join("\n")
+        + "\n";
+    let (code, stdout, err) = run(&["recover", "--plain", &out], &input);
+    assert_eq!(code, 0, "{stdout}{err}");
+    assert!(stdout.contains("doesn't match the top line"), "{stdout}");
+    assert!(stdout.contains("already entered share 1"), "{stdout}");
+    assert!(stdout.contains("different set"), "{stdout}");
+    assert_eq!(std::fs::read(&out).unwrap(), s.plaintext);
+}
+
+#[test]
+fn recover_wizard_quit_writes_nothing() {
+    let s = Setup::new(100, &["--shares", "3", "--threshold", "2"]);
+    let out = s.dir.path("recovered");
+    let (code, stdout, err) = run(&["recover", "--plain", &out], "\nquit\n");
+    assert_ne!(code, 0, "{stdout}{err}");
+    assert!(!std::path::Path::new(&out).exists());
+}

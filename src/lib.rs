@@ -22,6 +22,7 @@ pub mod crypto;
 pub mod error;
 pub mod gocompat;
 pub mod print;
+pub mod recover;
 pub mod rng;
 pub mod sharing;
 pub mod spec;

@@ -243,8 +243,8 @@ impl Header {
             "Held by: ________________________________   Date: ______________".to_string(),
             self.requirement(),
             format!("Program: {}", crate::spec::PROJECT_URL),
-            "  keyshare decrypt --out FILE CIPHERTEXT SHARE...".to_string(),
-            "  keyshare type OUTPUT   (type a printed page back in; unreadable lines can be skipped)".to_string(),
+            "  keyshare recover   (step by step: type in the pages or load the files, then save)".to_string(),
+            "  keyshare decrypt --out FILE CIPHERTEXT SHARE...   (when all the files are at hand)".to_string(),
             CHARACTERS.to_string(),
             "Without the program: see \"KEYSHARE-2: how to recover the file\" (keyshare spec).".to_string(),
         ]
@@ -369,6 +369,38 @@ impl Collector {
             core::Next::Done => Next::Done,
             core::Next::Impossible { block, have, need } => Next::Impossible { block, have, need },
         }
+    }
+
+    /// For each line: `Some(true)` if read, `Some(false)` if skipped as
+    /// unreadable, `None` if not yet asked for.
+    pub fn status(&self) -> Vec<Option<bool>> {
+        (0..self.inner.present.len())
+            .map(|i| {
+                if self.inner.present[i] {
+                    Some(true)
+                } else if self.inner.unavailable[i] {
+                    Some(false)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// How many more good lines are needed, over all blocks.
+    pub fn still_needed(&self) -> usize {
+        let h = &self.header;
+        (0..h.blocks())
+            .map(|b| {
+                let (start, k) = h.block(b);
+                let p = &self.inner.present[start..start + k + h.block_parity];
+                if p[..k].iter().all(|&x| x) {
+                    0
+                } else {
+                    k.saturating_sub(p.iter().filter(|&&x| x).count())
+                }
+            })
+            .sum()
     }
 
     /// Recovers the payload.

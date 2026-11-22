@@ -8,6 +8,7 @@ keyshare encrypt --shares 5 --threshold 3 secret.txt vault
 #   vault.ciphertext.txt, vault.share1.txt ... vault.share5.txt
 
 keyshare decrypt --out secret.txt vault.ciphertext.txt vault.share1.txt vault.share4.txt vault.share5.txt
+keyshare recover                # guided recovery from printed pages: start here
 keyshare type share4.txt        # type in a printed share, line by line
 keyshare check FILE...          # report damage
 keyshare repair DAMAGED CLEAN   # write a repaired copy
