@@ -134,6 +134,17 @@ name = "keyshare-core"
 version = "2.0.0"
 
 [[package]]
+name = "keyshare-web"
+version = "2.0.0"
+dependencies = [
+ "aes",
+ "hmac",
+ "keyshare-core",
+ "sha2",
+ "zeroize",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -9,12 +9,27 @@ keyshare encrypt --shares 5 --threshold 3 secret.txt vault
 
 keyshare decrypt --out secret.txt vault.ciphertext.txt vault.share1.txt vault.share4.txt vault.share5.txt
 keyshare recover                # guided recovery from printed pages: start here
+keyshare recovery-page recover.html   # the same in any web browser, offline
 keyshare type share4.txt        # type in a printed share, line by line
 keyshare check FILE...          # report damage
 keyshare repair DAMAGED CLEAN   # write a repaired copy
 keyshare print --out pages.html vault.ciphertext.txt vault.share*.txt
 keyshare spec                   # the one-page format description
 ```
+
+## Recovering
+
+`keyshare recover` walks through a recovery step by step: the shares, then
+the ciphertext, then where to save. Pages can be typed in or loaded from
+files; every line is checked as it is typed, unreadable lines can be
+skipped, and pages from the wrong set are caught at once.
+
+[`web/recover.html`](web/recover.html) does the same in any web browser,
+with nothing to install: download it (or write it with `keyshare
+recovery-page`) and open it. It runs keyshare's core code, compiled to
+WebAssembly, and its Content-Security-Policy forbids all network access.
+Keep a copy with the ciphertext. Rebuild it with `web/build.sh` after
+changing the core.
 
 ## Printing and handing out
 

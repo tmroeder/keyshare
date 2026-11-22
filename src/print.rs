@@ -62,7 +62,8 @@ fn section(header: &Header, payload: &[u8]) -> String {
          <p class=\"held\">Held by: ________________________________________ &emsp; Date: __________________</p>\n\
          <pre class=\"lines\">{}</pre>\n<div class=\"how\">\n<p>{}</p>\n\
          <p>With the program ({}):<br><code>keyshare recover</code> &mdash; step by step: type in the pages (or load them from files), then save the file. Every line is checked as it is typed; press Enter to skip an unreadable line.<br>\
-         <code>keyshare decrypt --out FILE CIPHERTEXT SHARE...</code> &mdash; when all the files are at hand.</p>\n\
+         <code>keyshare decrypt --out FILE CIPHERTEXT SHARE...</code> &mdash; when all the files are at hand.<br>\
+         Without installing anything: open <code>recover.html</code> from the program's site in a web browser. It does the same, step by step, and works offline.</p>\n\
          <p>{}<br>Each line ends with a checksum, and the extra lines let damaged or unreadable lines be rebuilt. \
          The next page describes the format, for recovering the file without the program.</p>\n</div>\n</section>\n\
          <section class=\"sheet spec\">\n{}</section>\n",

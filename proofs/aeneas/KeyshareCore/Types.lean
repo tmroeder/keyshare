@@ -146,7 +146,7 @@ structure text.Collector where
   unavailable : alloc.vec.Vec Bool
 
 /-- [keyshare_core::text::Error]
-    Source: 'core/src/text.rs', lines 939:0-946:1
+    Source: 'core/src/text.rs', lines 952:0-959:1
     Visibility: public -/
 @[discriminant isize]
 inductive text.Error where
@@ -155,14 +155,14 @@ inductive text.Error where
 | Fec : fec.Error → text.Error
 
 /-- [keyshare_core::text::Decoded]
-    Source: 'core/src/text.rs', lines 965:0-970:1
+    Source: 'core/src/text.rs', lines 978:0-983:1
     Visibility: public -/
 structure text.Decoded where
   header : text.Header
   fec : fec.Decoded
 
 /-- [keyshare_core::text::Found]
-    Source: 'core/src/text.rs', lines 1004:0-1008:1 -/
+    Source: 'core/src/text.rs', lines 1017:0-1021:1 -/
 structure text.Found where
   header : Option text.Header
   last_err : Option text.HeaderError

@@ -769,8 +769,8 @@ pub enum Next {
     Line(usize),
     /// Every block can be recovered.
     Done,
-    /// Block `block` has `have` lines and needs `need`, and no more are
-    /// available.
+    /// Block `block` has `have` lines and needs `need`, and the lines not yet
+    /// tried can't make up the difference.
     Impossible { block: usize, have: usize, need: usize },
 }
 
@@ -861,15 +861,28 @@ pub fn next(c: &Collector) -> Next {
         let start = b * (h.k + h.p);
         let len = kb + h.p;
         let mut good = 0;
+        let mut open = 0;
         let mut all_data = true;
         let mut q = 0;
         while q < len {
             if c.present[start + q] {
                 good += 1;
-            } else if q < kb {
-                all_data = false;
+            } else {
+                if !c.unavailable[start + q] {
+                    open += 1;
+                }
+                if q < kb {
+                    all_data = false;
+                }
             }
             q += 1;
+        }
+        if !all_data && good + open < kb {
+            return Next::Impossible {
+                block: b,
+                have: good,
+                need: kb,
+            };
         }
         if !all_data && good < kb {
             let mut q = 0;

@@ -245,6 +245,7 @@ impl Header {
             format!("Program: {}", crate::spec::PROJECT_URL),
             "  keyshare recover   (step by step: type in the pages or load the files, then save)".to_string(),
             "  keyshare decrypt --out FILE CIPHERTEXT SHARE...   (when all the files are at hand)".to_string(),
+            "Or, in a web browser: open recover.html from the program's site (it works offline).".to_string(),
             CHARACTERS.to_string(),
             "Without the program: see \"KEYSHARE-2: how to recover the file\" (keyshare spec).".to_string(),
         ]
@@ -754,11 +755,12 @@ mod tests {
     fn collector_reports_impossible() {
         let h = header(40, 0); // 2 data, 2 parity
         let mut c = Collector::new(h);
-        for i in 0..3 {
+        for i in 0..2 {
             c.skip(i);
         }
-        assert_eq!(c.next(), Next::Line(3));
-        c.skip(3);
+        assert_eq!(c.next(), Next::Line(2));
+        // With one line left and two needed, there's no point asking for it.
+        c.skip(2);
         assert_eq!(
             c.next(),
             Next::Impossible {

@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No network access at all: this page only reads what you type or open. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>Recover a keyshare file</title>
+<style>
+:root {
+  --bg: #f7f5f0; --panel: #ffffff; --ink: #1d1f21; --muted: #5c6166; --line: #d9d5cc;
+  --accent: #2f5d8a; --accent-ink: #ffffff; --good: #2e7d4f; --good-bg: #e6f3ea;
+  --bad: #b23b2e; --bad-bg: #fbe9e6; --todo: #ece8df; --focus: #f0b429;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16181b; --panel: #1f2226; --ink: #eceae6; --muted: #a4a9ae; --line: #383c42;
+    --accent: #7fb0e0; --accent-ink: #10161c; --good: #6cc792; --good-bg: #183224;
+    --bad: #f08a7c; --bad-bg: #3a1f1b; --todo: #2c3035; --focus: #f0b429;
+  }
+}
+* { box-sizing: border-box; }
+html { font-size: 19px; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.5; }
+main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 1.7rem; margin: 0.4em 0 0.5em; }
+h2 { font-size: 1.3rem; margin: 0 0 0.6em; }
+p { margin: 0.6em 0; }
+.muted { color: var(--muted); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 22px; margin: 16px 0; }
+.steps { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; padding: 0; list-style: none; font-size: 0.85rem; }
+.steps li { padding: 4px 12px; border-radius: 999px; background: var(--todo); color: var(--muted); }
+.steps li.now { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.steps li.done { background: var(--good-bg); color: var(--good); }
+button { font: inherit; font-size: 1rem; border-radius: 10px; padding: 12px 22px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 12px; }
+.choice { text-align: left; padding: 16px; }
+.choice strong { display: block; font-size: 1.05rem; margin-bottom: 4px; }
+.choice span { color: var(--muted); font-size: 0.9rem; }
+input[type=text], textarea { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 1.05rem;
+  width: 100%; padding: 12px; border: 2px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); }
+textarea { min-height: 12em; }
+input.bigline { font-size: 1.25rem; letter-spacing: 0.04em; }
+.msg { margin-top: 12px; padding: 12px 14px; border-radius: 10px; }
+.msg.good { background: var(--good-bg); color: var(--good); }
+.msg.bad { background: var(--bad-bg); color: var(--bad); }
+.msg:empty { display: none; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.chip { padding: 4px 12px; border-radius: 999px; background: var(--good-bg); color: var(--good); font-weight: 600; font-size: 0.9rem; }
+.chip.need { background: var(--todo); color: var(--muted); font-weight: 400; }
+.linemap { display: flex; flex-wrap: wrap; gap: 4px; margin: 12px 0; }
+.linemap i { width: 22px; height: 22px; border-radius: 4px; background: var(--todo); font-style: normal;
+  font-size: 0.6rem; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.linemap i.read { background: var(--good); color: var(--accent-ink); }
+.linemap i.skip { background: var(--bad-bg); color: var(--bad); }
+.linemap i.now { outline: 3px solid var(--focus); }
+.linemap.small i { width: 12px; height: 12px; font-size: 0; }
+.lineno { font-size: 1.4rem; font-weight: 700; margin: 8px 0 6px; }
+.big-ok { font-size: 1.5rem; color: var(--good); font-weight: 700; }
+.drop { border: 2px dashed var(--line); border-radius: 12px; padding: 22px; text-align: center; color: var(--muted); margin-top: 12px; }
+.drop.over { border-color: var(--accent); color: var(--accent); }
+pre.preview { white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow: auto;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px; font-size: 0.85rem; }
+code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.95em; }
+ul { padding-left: 1.2em; }
+</style>
+</head>
+<body>
+<main id="main" aria-live="polite"><p>Loading…</p></main>
+
+<script id="engine">
+"use strict";
+// The recovery engine: keyshare's core code (the code the Lean proofs are
+// about), compiled to WebAssembly. Everything that checks or computes
+// anything happens inside it; the rest of this page only shows screens.
+const WASM_BASE64 = "__WASM_BASE64__";
+
+class Engine {
+  static async load() {
+    const bin = Uint8Array.from(atob(WASM_BASE64), (c) => c.charCodeAt(0));
+    const { instance } = await WebAssembly.instantiate(bin, {});
+    return new Engine(instance.exports);
+  }
+  constructor(x) { this.x = x; this.te = new TextEncoder(); this.td = new TextDecoder(); }
+  call(fn, bytes, ...before) {
+    if (typeof bytes === "string") bytes = this.te.encode(bytes);
+    const p = this.x.alloc(bytes.length);
+    new Uint8Array(this.x.memory.buffer, p, bytes.length).set(bytes);
+    try { return fn(...before, p, bytes.length); }
+    finally {
+      new Uint8Array(this.x.memory.buffer, p, bytes.length).fill(0);
+      this.x.dealloc(p, bytes.length);
+    }
+  }
+  info() {
+    const s = this.td.decode(new Uint8Array(this.x.memory.buffer, this.x.info_ptr(), this.x.info_len()));
+    return s ? JSON.parse(s) : {};
+  }
+  out() { return new Uint8Array(this.x.memory.buffer, this.x.out_ptr(), this.x.out_len()).slice(); }
+  checkHeader(line) {
+    return this.call(this.x.check_header, line.trim()) === 0 ? { header: this.info() } : { error: this.info().error };
+  }
+  newCollector(line) {
+    const c = this.call(this.x.collector_new, line.trim());
+    return c >= 0 ? { c, header: this.info() } : { error: this.info().error };
+  }
+  /** The line it was saved as (0-based), or "malformed", or "mismatch". */
+  offer(c, index, text) {
+    const r = this.call(this.x.collector_offer, text.trim(), c, index);
+    return r >= 0 ? r : r === -1 ? "malformed" : "mismatch";
+  }
+  skip(c, index) { this.x.collector_skip(c, index); }
+  /** The next line to ask for, or "done", or { impossible }. */
+  next(c) {
+    const r = this.x.collector_next(c);
+    return r >= 0 ? r : r === -1 ? "done" : { impossible: this.info() };
+  }
+  status(c) { this.x.collector_status(c); return Array.from(this.out()); }
+  needed(c) { return this.x.collector_needed(c); }
+  finish(c) {
+    const p = this.x.collector_finish(c);
+    return p >= 0 ? { page: p, header: this.info() } : { error: this.info().error };
+  }
+  readFile(bytes) {
+    const p = this.call(this.x.read_file, bytes);
+    return p >= 0 ? { page: p, header: this.info() } : { error: this.info().error };
+  }
+  recover(ct, shares) {
+    const b = new Uint8Array(new Int32Array(shares).buffer);
+    const r = this.call(this.x.recover, b, ct);
+    if (r !== 0) return { error: this.info().error };
+    const bytes = this.out();
+    this.x.clear_out();
+    return { bytes, bad: this.info().bad };
+  }
+}
+
+function describe(h) {
+  return h.share
+    ? `share ${h.x} of ${h.n} (any ${h.t} of the shares are needed)`
+    : "the ciphertext";
+}
+
+// What has been entered so far, and what fits with it. No screens here.
+class Session {
+  constructor() { this.id = null; this.need = null; this.total = null; this.shares = []; this.ct = null; }
+  /** Why a page with header `h` can't be used where `want` is expected. */
+  reject(want, h) {
+    if (want === "share" && !h.share)
+      return "That is the ciphertext, not a share. We need the shares first; the ciphertext comes next.";
+    if (want === "ciphertext" && h.share)
+      return `That is share ${h.x}, not the ciphertext. The ciphertext's top line says KEYSHARE-2 CIPHERTEXT.`;
+    if (this.id && h.id !== this.id)
+      return `That page belongs to a different set (file id ${h.id}), but the pages so far have file id ${this.id}. Look for pages marked ${this.id}.`;
+    if (h.share) {
+      if (this.shares.some((s) => s.x === h.x))
+        return `You have already entered share ${h.x}. Please use a different share.`;
+      if (this.need !== null && this.need !== h.t)
+        return "That share says a different number of shares is needed than the others; it is probably from a different set.";
+    }
+    return null;
+  }
+  remember(h) {
+    this.id = h.id;
+    if (h.share) { this.need = h.t; this.total = h.n; }
+  }
+  add(page, h) {
+    if (h.share) this.shares.push({ x: h.x, page });
+    else this.ct = page;
+  }
+  get enough() { return this.need !== null && this.shares.length >= this.need; }
+  get canAddMore() { return this.total !== null && this.shares.length < this.total; }
+  shareNumbers() { return this.shares.map((s) => s.x).sort((a, b) => a - b); }
+}
+</script>
+
+<script id="ui">
+"use strict";
+const $ = (sel) => document.querySelector(sel);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let E, S;
+
+function show(step, html) {
+  const names = ["The shares", "The ciphertext", "Save the file"];
+  const steps = step === 0 ? "" : `<ol class="steps">${names
+    .map((n, i) => `<li class="${i + 1 === step ? "now" : i + 1 < step ? "done" : ""}">${i + 1}. ${n}</li>`)
+    .join("")}</ol>`;
+  $("#main").innerHTML = steps + html;
+  const f = $("[autofocus]");
+  if (f) f.focus();
+  window.scrollTo(0, 0);
+}
+
+function welcome() {
+  show(0, `
+    <h1>Recover a file</h1>
+    <div class="panel">
+      <p>This page recovers a file that was protected with <strong>keyshare</strong>.
+      It was split into printed pages so that no single person could open it alone.</p>
+      <p>You will need:</p>
+      <ul>
+        <li><strong>some of the shares</strong>: pages whose top line starts with <code>KEYSHARE-2 SHARE</code>.
+          Each share says how many are needed.</li>
+        <li><strong>the ciphertext</strong>: pages whose top line starts with <code>KEYSHARE-2 CIPHERTEXT</code>,
+          or the same thing as a file.</li>
+      </ul>
+      <p>You can type the pages in, or open them if you have them as files.
+      Every line is checked as you type it, so mistakes are caught straight away.
+      If a line is smudged or unreadable, you can skip it: the pages have spare lines.</p>
+      <p class="muted">This page works without the internet and sends nothing anywhere.
+      Nothing is saved until the end, and only if everything checks out.</p>
+      <div class="row"><button class="primary" id="go" autofocus>Begin</button></div>
+    </div>`);
+  $("#go").onclick = () => entry("share");
+}
+
+function sharesStatus() {
+  if (S.need === null) return "";
+  const chips = S.shareNumbers().map((x) => `<span class="chip">Share ${x} ✓</span>`).join("");
+  const left = Math.max(0, S.need - S.shares.length);
+  const needChip = left ? `<span class="chip need">${left} more needed</span>` : "";
+  return `<div class="chips">${chips}${needChip}</div>`;
+}
+
+/** Asks for a page: a share or the ciphertext. */
+function entry(want, note = "") {
+  const isShare = want === "share";
+  const intro = isShare
+    ? (S.need === null
+        ? `<p>Each share is a page (or a few pages) whose top line starts with <code>KEYSHARE-2 SHARE</code>.
+           Start with any one of them.</p>`
+        : `<p>Now another share: any one you haven't entered yet.</p>`)
+    : `<p>Now the ciphertext: the pages whose top line starts with <code>KEYSHARE-2 CIPHERTEXT</code>.
+       It can be long, so if it is also on a USB stick or in an email, opening the file is much quicker.</p>`;
+  show(isShare ? 1 : 2, `
+    <h1>${isShare ? (S.need === null ? "The first share" : "The next share") : "The ciphertext"}</h1>
+    ${isShare ? sharesStatus() : `<div class="chips"><span class="chip">Shares ${S.shareNumbers().join(", ")} ✓</span></div>`}
+    <div class="panel">
+      ${note ? `<div class="msg bad">${esc(note)}</div>` : ""}
+      ${intro}
+      <div class="choices">
+        <button class="choice" id="c-type" ${isShare ? "autofocus" : ""}><strong>Type it in</strong><span>from the paper, line by line</span></button>
+        <button class="choice" id="c-file" ${isShare ? "" : "autofocus"}><strong>Open a file</strong><span>if you have it on a computer or USB stick</span></button>
+        <button class="choice" id="c-paste"><strong>Paste the text</strong><span>copied from an email or a document</span></button>
+      </div>
+      <div class="drop" id="drop">…or drop the file here</div>
+      <input type="file" id="file" hidden>
+    </div>`);
+  $("#c-type").onclick = () => typeHeader(want);
+  $("#c-file").onclick = () => $("#file").click();
+  $("#c-paste").onclick = () => pasteText(want);
+  $("#file").onchange = (e) => e.target.files[0] && openFile(want, e.target.files[0]);
+  const drop = $("#drop");
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) openFile(want, e.dataTransfer.files[0]); };
+}
+
+async function openFile(want, file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  usePage(want, E.readFile(bytes), `Couldn't use ${file.name}`);
+}
+
+function pasteText(want) {
+  show(want === "share" ? 1 : 2, `
+    <h1>Paste the text</h1>
+    <div class="panel">
+      <p>Paste the whole page, including its top line (<code>KEYSHARE-2 …</code>).</p>
+      <textarea id="txt" autofocus spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+      <div class="msg" id="msg"></div>
+      <div class="row"><button class="primary" id="ok">Check it</button><button id="back">Back</button></div>
+    </div>`);
+  $("#back").onclick = () => entry(want);
+  $("#ok").onclick = () => usePage(want, E.readFile(new TextEncoder().encode($("#txt").value)), "That text can't be used");
+}
+
+/** A whole page was read (from a file or pasted text). */
+function usePage(want, r, what) {
+  if (r.error) return entry(want, `${what}: ${r.error}.`);
+  const why = S.reject(want, r.header);
+  if (why) return entry(want, why);
+  S.remember(r.header);
+  S.add(r.page, r.header);
+  pageDone(r.header);
+}
+
+function typeHeader(want, note = "") {
+  show(want === "share" ? 1 : 2, `
+    <h1>Type the top line</h1>
+    <div class="panel">
+      <p>Type the whole top line of the page, exactly as printed. It starts with <code>KEYSHARE-2</code>.
+      Upper or lower case both work. If it is hard to read, the same line is printed again at the bottom of the page.</p>
+      <input type="text" id="hdr" class="bigline" autofocus spellcheck="false" autocapitalize="characters" autocomplete="off"
+        placeholder="KEYSHARE-2 …">
+      <div class="msg ${note ? "bad" : ""}" id="msg">${esc(note)}</div>
+      <div class="row"><button class="primary" id="ok">Check it</button><button id="back">Back</button></div>
+    </div>`);
+  const go = () => {
+    const line = $("#hdr").value;
+    if (!line.trim()) return;
+    const r = E.checkHeader(line);
+    if (r.error) {
+      $("#msg").className = "msg bad";
+      $("#msg").textContent = `That doesn't match: ${r.error}. Check it against the page and fix it.`;
+      return;
+    }
+    const why = S.reject(want, r.header);
+    if (why) { $("#msg").className = "msg bad"; $("#msg").textContent = why; return; }
+    const c = E.newCollector(line);
+    S.remember(c.header);
+    typeLines(want, c.c, c.header);
+  };
+  $("#hdr").onkeydown = (e) => { if (e.key === "Enter") go(); };
+  $("#ok").onclick = go;
+  $("#back").onclick = () => entry(want);
+}
+
+function lineMap(c, current) {
+  const st = E.status(c);
+  const small = st.length > 120 ? " small" : "";
+  return `<div class="linemap${small}" aria-hidden="true">${st
+    .map((s, i) => `<i class="${s === 1 ? "read" : s === 2 ? "skip" : ""}${i === current ? " now" : ""}" title="line ${i + 1}">${i + 1}</i>`)
+    .join("")}</div>`;
+}
+
+function typeLines(want, c, h, feedback = null) {
+  const n = E.next(c);
+  if (n === "done") {
+    const r = E.finish(c);
+    if (r.error) return entry(want, `That page can't be read: ${r.error}.`);
+    S.add(r.page, r.header);
+    return pageDone(r.header);
+  }
+  if (typeof n === "object") {
+    const i = n.impossible;
+    return entry(want, `Lines ${i.first}–${i.last} of ${describe(h)} don't have enough readable lines (${i.have} of the ${i.need} needed), so that page can't be recovered. ${h.share ? "Please use a different share." : "Is there another copy of the ciphertext?"}`);
+  }
+  const left = E.needed(c);
+  show(want === "share" ? 1 : 2, `
+    <h1>${h.share ? `Share ${h.x}` : "The ciphertext"}: type the lines</h1>
+    <div class="panel">
+      <p class="muted">Type each line as it appears after its number: the groups of four characters and the last group.
+      Spaces don't matter. You won't always need every line; this stops as soon as it has enough.</p>
+      ${lineMap(c, n)}
+      <p class="muted">${left} more good line${left === 1 ? "" : "s"} needed · line ${n + 1} of ${h.total}</p>
+      <div class="lineno">Line ${n + 1}</div>
+      <input type="text" id="ln" autofocus spellcheck="false" autocapitalize="characters" autocomplete="off"
+        placeholder="XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX  XXXX">
+      <div class="msg ${feedback ? feedback.kind : ""}" id="msg">${feedback ? esc(feedback.text) : ""}</div>
+      <div class="row">
+        <button class="primary" id="ok">Save this line</button>
+        <button id="skip">I can't read this line</button>
+      </div>
+    </div>`);
+  const go = () => {
+    const text = $("#ln").value;
+    if (!text.trim()) return;
+    const r = E.offer(c, n, text);
+    if (r === "malformed") {
+      $("#msg").className = "msg bad";
+      $("#msg").textContent = "That isn't a whole line: each line has 8 groups of 4 characters, then a last group of 4. Check it and fix it, or choose “I can't read this line”.";
+    } else if (r === "mismatch") {
+      $("#msg").className = "msg bad";
+      $("#msg").textContent = "That line doesn't check out, so something was mistyped. Look again closely and fix it, or choose “I can't read this line”.";
+    } else if (r === n) {
+      typeLines(want, c, h, { kind: "good", text: `✓ Line ${n + 1} saved.` });
+    } else {
+      typeLines(want, c, h, { kind: "good", text: `✓ That was line ${r + 1}, not line ${n + 1}. It has been saved as line ${r + 1}.` });
+    }
+  };
+  $("#ln").onkeydown = (e) => { if (e.key === "Enter") go(); };
+  $("#ok").onclick = go;
+  $("#skip").onclick = () => { E.skip(c, n); typeLines(want, c, h, { kind: "", text: `Skipped line ${n + 1}.` }); };
+}
+
+function pageDone(h) {
+  if (h.share && !S.enough) {
+    show(1, `
+      <h1>Share ${h.x} is complete ✓</h1>
+      ${sharesStatus()}
+      <div class="panel"><p>${S.need - S.shares.length} more share${S.need - S.shares.length === 1 ? "" : "s"} needed.</p>
+      <div class="row"><button class="primary" id="go" autofocus>Next share</button></div></div>`);
+    $("#go").onclick = () => entry("share");
+  } else if (h.share && S.ct === null) {
+    show(2, `
+      <h1>${S.shares.length === S.need ? "That's enough shares ✓" : `Share ${h.x} added ✓`}</h1>
+      <div class="chips"><span class="chip">Shares ${S.shareNumbers().join(", ")} ✓</span></div>
+      <div class="panel"><p>Next, the ciphertext.</p>
+      <div class="row"><button class="primary" id="go" autofocus>Continue</button></div></div>`);
+    $("#go").onclick = () => entry("ciphertext");
+  } else {
+    attempt();
+  }
+}
+
+function attempt() {
+  const r = E.recover(S.ct, S.shares.map((s) => s.page));
+  if (r.error) {
+    const more = S.canAddMore;
+    show(2, `
+      <h1>Not yet</h1>
+      <div class="panel">
+        <div class="msg bad">${esc(r.error[0].toUpperCase() + r.error.slice(1))}.</div>
+        <p>Most likely one share was copied with an error that slipped past its checks, or comes from a different set.
+        ${more ? "With one or two more shares, the bad share can be found and set aside." : "All the shares have been used, so the file can't be recovered from these pages."}</p>
+        <div class="row">${more ? `<button class="primary" id="more" autofocus>Add another share</button>` : ""}
+        <button id="restart">Start over</button></div>
+      </div>`);
+    if (more) $("#more").onclick = () => entry("share");
+    $("#restart").onclick = () => location.reload();
+    return;
+  }
+  done(r.bytes, r.bad);
+}
+
+function done(bytes, bad) {
+  const name = `recovered-${S.id}`;
+  let text = null;
+  try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch (_) { /* not text */ }
+  show(3, `
+    <h1>Your file is recovered ✓</h1>
+    <div class="panel">
+      <p class="big-ok">Recovered and checked: ${bytes.length.toLocaleString()} bytes.</p>
+      <p>Its authenticity was verified, so this is exactly the file that was protected.</p>
+      ${bad.length ? `<div class="msg good">Share${bad.length > 1 ? "s" : ""} ${bad.join(", ")} had errors; the other shares made up for them.</div>` : ""}
+      <p>Save it under this name (you can change it):</p>
+      <input type="text" id="name" value="${esc(name)}" spellcheck="false" autocomplete="off">
+      <div class="row"><button class="primary" id="save" autofocus>Save the file</button>
+      ${text !== null ? `<button id="view">Show it here</button>` : ""}</div>
+      <div id="shown"></div>
+      <p class="muted">Keep the file somewhere safe: anyone who has it can read it.
+      When you are finished, close this page.</p>
+    </div>`);
+  $("#save").onclick = () => {
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = $("#name").value.trim() || name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+  if (text !== null) $("#view").onclick = () => { $("#shown").innerHTML = `<pre class="preview">${esc(text)}</pre>`; };
+}
+
+Engine.load().then((e) => { E = e; S = new Session(); welcome(); }).catch((err) => {
+  $("#main").innerHTML = `<h1>This browser can't run the recovery</h1><p>${esc(err)}</p>
+    <p>Please try a current version of Firefox, Chrome, Edge or Safari.</p>`;
+});
+</script>
+</body>
+</html>

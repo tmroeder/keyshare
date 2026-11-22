@@ -1,0 +1,7 @@
+{
+  "name": "keyshare-recover-page-test",
+  "private": true,
+  "description": "Drives web/recover.html in a simulated browser (jsdom). Run: npm install && npm test (after cargo build --release and web/build.sh).",
+  "scripts": { "test": "node ui.test.js" },
+  "devDependencies": { "jsdom": "^24.0.0" }
+}

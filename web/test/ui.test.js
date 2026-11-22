@@ -1,0 +1,135 @@
+// Drives web/recover.html in a simulated browser (jsdom), through whole
+// recoveries: typed, pasted and opened pages, typos, skipped lines, wrong
+// pages, a damaged ciphertext, and shares that don't fit the ciphertext.
+//   cargo build --release && web/build.sh && (cd web/test && npm install && npm test)
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { execFileSync } = require("child_process");
+const { JSDOM } = require("jsdom");
+const root = path.resolve(__dirname, "../..");
+const page = path.join(root, "web/recover.html");
+const D = fs.mkdtempSync(path.join(os.tmpdir(), "keyshare-page-"));
+const K = path.join(root, "target/release/keyshare");
+const ks = (...a) => execFileSync(K, a, { cwd: D });
+fs.writeFileSync(path.join(D, "secret.txt"), Array.from({ length: 80 }, (_, i) => `line ${i}: the quick brown fox ${i * 7919}`).join("\n") + "\n");
+ks("encrypt", "--shares", "5", "--threshold", "3", "secret.txt", "vault");
+ks("encrypt", "--shares", "5", "--threshold", "3", "secret.txt", "other");
+{ // A damaged ciphertext: lines 3, 4 and 10 gone, a typo in line 20.
+  const ls = fs.readFileSync(path.join(D, "vault.ciphertext.txt"), "utf8").split("\n")
+    .filter((l) => !/^ *(3|4|10) /.test(l))
+    .map((l) => /^ *20 /.test(l) ? l.replace(/^( *20  )(.)/, (_, a, c) => a + (c === "Z" ? "Y" : "Z")) : l);
+  fs.writeFileSync(path.join(D, "damaged.txt"), ls.join("\n"));
+}
+const ID = fs.readFileSync(path.join(D, "vault.share1.txt"), "utf8").match(/ID=(\S+)/)[1];
+const SIZE = fs.statSync(path.join(D, "secret.txt")).size;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let fails = 0;
+const check = (cond, what) => { console.log((cond ? "ok   " : "FAIL ") + what); if (!cond) fails++; };
+
+async function open() {
+  const dom = new JSDOM(fs.readFileSync(page, "utf8"), {
+    runScripts: "dangerously",
+    beforeParse(w) { w.WebAssembly = WebAssembly; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder;
+      w.scrollTo = () => {}; w.URL.createObjectURL = () => "blob:x"; w.URL.revokeObjectURL = () => {}; },
+  });
+  const w = dom.window, doc = w.document;
+  for (let i = 0; i < 50 && !doc.querySelector("#go"); i++) await sleep(20);
+  const $ = (s) => doc.querySelector(s);
+  const text = () => doc.querySelector("#main").textContent.replace(/\s+/g, " ");
+  const click = async (s) => { $(s).click(); await sleep(5); };
+  const type = async (s, v) => { $(s).value = v; $(s).dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter" })); await sleep(5); };
+  const file = async (want, name) => { const b = fs.readFileSync(D + "/" + name);
+    await w.openFile(want, { name, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.length) }); await sleep(5); };
+  return { w, doc, $, text, click, type, file };
+}
+
+const lines = (f) => fs.readFileSync(D + "/" + f, "utf8").split("\n");
+const hdr = (f) => lines(f).find((l) => l.startsWith("KEYSHARE"));
+const body = (f, n) => lines(f).find((l) => l.trim().startsWith(n + " ")).trim().replace(/^\d+\s+/, "");
+
+(async () => {
+  // A whole recovery: typed, pasted and opened pages.
+  let p = await open();
+  check(p.text().includes("Recover a file"), "welcome screen");
+  await p.click("#go");
+  check(p.text().includes("The first share"), "asks for the first share");
+  await p.click("#c-type");
+  await p.type("#hdr", "KEYSHARE-2 SHARE ID=CSJ4 garbled");
+  check(p.$("#msg").className.includes("bad") && p.text().includes("doesn't match"), "garbled header rejected");
+  await p.type("#hdr", hdr("vault.share4.txt").toLowerCase());
+  check(p.text().includes("Line 1") && p.doc.querySelectorAll(".linemap i").length === 4, "typing screen with 4-line map");
+  await p.click("#skip");
+  check(p.text().includes("Skipped line 1") && p.text().includes("Line 2"), "skip moves on");
+  const l2 = body("vault.share4.txt", 2);
+  await p.type("#ln", (l2[0] === "Z" ? "Y" : "Z") + l2.slice(1));
+  check(p.text().includes("doesn't check out"), "typo caught");
+  await p.type("#ln", "short");
+  check(p.text().includes("isn't a whole line"), "short line caught");
+  await p.type("#ln", l2.replace(/ /g, "").toLowerCase());
+  check(p.text().includes("Line 2 saved") && p.text().includes("Line 3"), "line 2 saved");
+  await p.type("#ln", body("vault.share4.txt", 3));
+  check(p.text().includes("Share 4 is complete") && p.text().includes("2 more shares needed"), "share 4 complete");
+  await p.click("#go");
+  await p.click("#c-paste");
+  p.$("#txt").value = fs.readFileSync(D + "/vault.ciphertext.txt", "utf8");
+  await p.click("#ok");
+  check(p.text().includes("That is the ciphertext, not a share"), "ciphertext refused as a share");
+  await p.click("#c-paste");
+  p.$("#txt").value = fs.readFileSync(D + "/vault.share4.txt", "utf8");
+  await p.click("#ok");
+  check(p.text().includes("already entered share 4"), "duplicate share refused");
+  await p.file("share", "other.share1.txt");
+  check(p.text().includes("different set"), "other set refused");
+  await p.click("#c-paste");
+  p.$("#txt").value = fs.readFileSync(D + "/vault.share1.txt", "utf8");
+  await p.click("#ok");
+  check(p.text().includes("Share 1 is complete") && p.text().includes("1 more share needed"), "pasted share 1");
+  await p.click("#go");
+  await p.file("share", "vault.share2.txt");
+  check(p.text().includes("That's enough shares"), "opened share 2; enough");
+  await p.click("#go");
+  check(p.text().includes("The ciphertext"), "asks for the ciphertext");
+  await p.file("ciphertext", "damaged.txt");
+  check(p.text().includes("Your file is recovered") && p.text().includes(`${SIZE.toLocaleString()} bytes`), "recovered from the damaged ciphertext");
+  check(p.$("#name").value === `recovered-${ID}`, "default file name");
+  await p.click("#view");
+  check(p.$("pre.preview").textContent === fs.readFileSync(D + "/secret.txt", "utf8"), "shown text equals the original");
+  let downloaded = null;
+  p.w.HTMLAnchorElement.prototype.click = function () { downloaded = this.download; };
+  await p.click("#save");
+  check(downloaded === `recovered-${ID}`, "save triggers a download");
+
+  // Typing the ciphertext shows the small map; a share with too few
+  // readable lines can't be recovered, and another is asked for.
+  p = await open();
+  await p.click("#go");
+  await p.click("#c-type");
+  await p.type("#hdr", hdr("vault.share3.txt"));
+  for (let i = 0; i < 3; i++) await p.click("#skip");
+  check(p.text().includes("can't be recovered") && p.text().includes("different share"), "unreadable share: asks for another");
+  for (const f of ["vault.share1.txt", "vault.share2.txt", "vault.share4.txt"]) { await p.file("share", f); await p.click("#go"); }
+  await p.click("#c-type");
+  await p.type("#hdr", hdr("vault.ciphertext.txt"));
+  check(p.doc.querySelectorAll(".linemap.small i").length === 234, "234-line map for the ciphertext");
+  await p.type("#ln", body("vault.ciphertext.txt", 1));
+  check(p.text().includes("Line 1 saved") && p.text().includes("204 more good lines needed"), "ciphertext line counts down");
+
+  // When the shares don't fit the ciphertext.
+  p = await open();
+  await p.click("#go");
+  for (const f of ["vault.share1.txt", "vault.share2.txt", "vault.share3.txt"]) { await p.file("share", f); await p.click("#go"); }
+  const proto = p.w.eval("Engine.prototype");
+  const real = proto.recover;
+  let calls = 0;
+  proto.recover = function (...a) { return calls++ === 0 ? { error: "the shares and the ciphertext don't fit together" } : real.apply(this, a); };
+  await p.file("ciphertext", "vault.ciphertext.txt");
+  check(p.text().includes("Not yet") && p.$("#more"), "mismatch explained, more shares offered");
+  await p.click("#more");
+  await p.file("share", "vault.share5.txt");
+  check(p.text().includes("Your file is recovered"), "recovered after adding a share");
+
+  fs.rmSync(D, { recursive: true, force: true });
+  console.log(fails ? `${fails} FAILED` : "all passed");
+  process.exit(fails ? 1 : 0);
+})();

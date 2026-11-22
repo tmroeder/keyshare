@@ -34,6 +34,11 @@ USAGE:
       entered, then save the recovered file. Start here if you are not sure
       what to do.
 
+  keyshare recovery-page [--force] PAGE.html
+      Writes the recovery page: one HTML file that does what `keyshare
+      recover` does in any web browser, offline, without this program. Keep
+      a copy with the ciphertext (on a USB stick, say).
+
   keyshare type [--force] OUTPUT
       Type in a printed share or ciphertext line by line. Each line is checked
       as you enter it; press Enter on an unreadable line to skip it. Stops
@@ -214,6 +219,7 @@ pub fn run(args: &[String], io: &mut Io) -> i32 {
         "decrypt" => decrypt(rest, io),
         "type" => type_in(rest, io),
         "recover" => crate::recover::recover(rest, io),
+        "recovery-page" => recovery_page(rest, io),
         "check" => check(rest, io),
         "repair" => repair(rest, io),
         "print" => print_pages(rest, io),
@@ -541,6 +547,25 @@ fn type_in(args: &[String], io: &mut Io) -> Result<i32> {
         writeln!(io.stdout, "{m}")?;
     }
     writeln!(io.stdout, "Wrote a clean copy to {out}.")?;
+    Ok(0)
+}
+
+/// The offline recovery page (`web/recover.html`, built by `web/build.sh`).
+const RECOVERY_PAGE: &str = include_str!("../web/recover.html");
+
+fn recovery_page(args: &[String], io: &mut Io) -> Result<i32> {
+    let a = parse_args(args, &[], &["force"])?;
+    let [out] = a.positional.as_slice() else {
+        return Err(Error::Invalid(
+            "usage: keyshare recovery-page [--force] PAGE.html".into(),
+        ));
+    };
+    write_file(out, RECOVERY_PAGE.as_bytes(), a.has("force"))?;
+    writeln!(
+        io.stdout,
+        "Wrote {out}. Open it in any web browser to recover a file; it works offline.\n\
+         Keep a copy with the ciphertext."
+    )?;
     Ok(0)
 }
 
