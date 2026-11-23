@@ -27,20 +27,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
 const check = (cond, what) => { console.log((cond ? "ok   " : "FAIL ") + what); if (!cond) fails++; };
 
-async function open() {
+async function open(host) {
   const dom = new JSDOM(fs.readFileSync(page, "utf8"), {
     runScripts: "dangerously",
-    beforeParse(w) { w.WebAssembly = WebAssembly; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder;
+    beforeParse(w) { if (host) w.claude = { use: async (name) => (name === "downloads" ? host : null) };
+      w.WebAssembly = WebAssembly; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder;
       w.scrollTo = () => {}; w.URL.createObjectURL = () => "blob:x"; w.URL.revokeObjectURL = () => {}; },
   });
   const w = dom.window, doc = w.document;
   for (let i = 0; i < 50 && !doc.querySelector("#go"); i++) await sleep(20);
   const $ = (s) => doc.querySelector(s);
   const text = () => doc.querySelector("#main").textContent.replace(/\s+/g, " ");
-  const click = async (s) => { $(s).click(); await sleep(5); };
-  const type = async (s, v) => { $(s).value = v; $(s).dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter" })); await sleep(5); };
+  // The page answers each click or key synchronously, but a cold start (the
+  // first WebAssembly calls) can take a while, so leave it some time.
+  const click = async (s) => { $(s).click(); await sleep(25); };
+  const type = async (s, v) => { $(s).value = v; $(s).dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter" })); await sleep(25); };
   const file = async (want, name) => { const b = fs.readFileSync(D + "/" + name);
-    await w.openFile(want, { name, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.length) }); await sleep(5); };
+    await w.openFile(want, { name, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.length) }); await sleep(25); };
   return { w, doc, $, text, click, type, file };
 }
 
@@ -128,6 +131,34 @@ const body = (f, n) => lines(f).find((l) => l.trim().startsWith(n + " ")).trim()
   await p.click("#more");
   await p.file("share", "vault.share5.txt");
   check(p.text().includes("Your file is recovered"), "recovered after adding a share");
+
+  // Inside the claude.ai viewer, Save goes through the viewer's downloads
+  // capability, with an allowed extension; a refusal is explained.
+  const saves = [];
+  let answer = "saved";
+  const host = { save: async (r) => { saves.push(r); if (answer !== "saved") throw { code: answer }; return { status: "saved" }; } };
+  p = await open(host);
+  await p.click("#go");
+  for (const f of ["vault.share1.txt", "vault.share2.txt", "vault.share3.txt"]) { await p.file("share", f); await p.click("#go"); }
+  await p.file("ciphertext", "vault.ciphertext.txt");
+  let linked = false;
+  p.w.HTMLAnchorElement.prototype.click = function () { linked = true; };
+  await p.click("#save");
+  await sleep(20);
+  check(saves.length === 1 && saves[0].filename === `recovered-${ID}.txt` && !linked, "viewer save used, with .txt added");
+  check(saves[0].data.size === SIZE && p.text().includes("Saved.") && p.text().includes("rename it"), "viewer save has the whole file, and says so");
+  p.$("#name").value = "secret.json";
+  await p.click("#save");
+  await sleep(20);
+  check(saves[1].filename === "secret.json" && !p.text().includes("rename it"), "allowed extension kept");
+  answer = "declined";
+  await p.click("#save");
+  await sleep(20);
+  check(p.text().includes("Not saved") && !linked, "declined save explained");
+  answer = "unavailable";
+  await p.click("#save");
+  await sleep(20);
+  check(linked, "unavailable viewer save falls back to a download link");
 
   fs.rmSync(D, { recursive: true, force: true });
   console.log(fails ? `${fails} FAILED` : "all passed");

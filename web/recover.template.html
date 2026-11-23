@@ -432,22 +432,55 @@ function done(bytes, bad) {
       <input type="text" id="name" value="${esc(name)}" spellcheck="false" autocomplete="off">
       <div class="row"><button class="primary" id="save" autofocus>Save the file</button>
       ${text !== null ? `<button id="view">Show it here</button>` : ""}</div>
+      <div id="saved"></div>
       <div id="shown"></div>
       <p class="muted">Keep the file somewhere safe: anyone who has it can read it.
       When you are finished, close this page.</p>
     </div>`);
-  $("#save").onclick = () => {
-    const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = $("#name").value.trim() || name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  $("#save").onclick = async () => {
+    const chosen = $("#name").value.trim() || name;
+    const host = await hostDownloads;
+    if (!host) return saveWithLink(bytes, chosen);
+    // Inside the claude.ai viewer, files can only be saved through it, and
+    // only with certain extensions; the bytes are the same either way.
+    const filename = HOST_EXTENSIONS.test(chosen) ? chosen : chosen + ".txt";
+    const note = filename === chosen ? "" :
+      ` It was saved as <b>${esc(filename)}</b>; if it isn't a text file, rename it to remove “.txt”.`;
+    try {
+      await host.save({ filename, data: new Blob([bytes]) });
+      $("#saved").innerHTML = `<div class="msg good">Saved.${note}</div>`;
+    } catch (err) {
+      const code = err && err.code;
+      if (code === "declined") {
+        $("#saved").innerHTML = `<div class="msg">Not saved. Press “Save the file” to try again.</div>`;
+      } else if (code === "rate_limited") {
+        $("#saved").innerHTML = `<div class="msg">Please wait a moment, then press “Save the file” again.</div>`;
+      } else {
+        saveWithLink(bytes, chosen);
+      }
+    }
   };
   if (text !== null) $("#view").onclick = () => { $("#shown").innerHTML = `<pre class="preview">${esc(text)}</pre>`; };
 }
+
+function saveWithLink(bytes, filename) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+// When this page is opened inside the claude.ai artifact viewer, saving goes
+// through the viewer (it blocks ordinary downloads). Opened from a local file,
+// there is no viewer, and the Save button uses an ordinary download.
+const HOST_EXTENSIONS = /\.(txt|json|md|csv|html|svg|pdf|zip|png|jpe?g|gif|webp|docx|xlsx|pptx|epub)$/i;
+const hostDownloads = (window.claude && typeof window.claude.use === "function")
+  ? Promise.resolve(window.claude.use("downloads")).catch(() => null)
+  : Promise.resolve(null);
 
 Engine.load().then((e) => { E = e; S = new Session(); welcome(); }).catch((err) => {
   $("#main").innerHTML = `<h1>This browser can't run the recovery</h1><p>${esc(err)}</p>
