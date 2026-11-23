@@ -1001,7 +1001,7 @@ theorem decode_one_complete (P : List U8) (lines : Slice U8) (present : Slice Bo
   step with read_positions_loop_spec present start i1 (alloc.vec.Vec.new U8) 0#usize (by simp)
     (by omega) (by rw [hstart, hi1, hpres, hkb]; exact hbl) (by simp) as ⟨xs, hxs⟩
   have hxsl : xs.val.length = readIn present.val bytes.val k.val p.val b.val := by
-    rw [hxs, readPos, readIn, hstart, hi1, hkb]; simp
+    rw [hxs, readPos, readIn, countInBlock, hstart, hi1, hkb]; simp
   have hnlt : ¬ (alloc.vec.Vec.len xs < kb) := by
     have : kb.val ≤ (alloc.vec.Vec.len xs).val := by simp; rw [hxsl, hkb]; exact henough
     scalar_tac
@@ -1020,7 +1020,7 @@ theorem decode_one_complete (P : List U8) (lines : Slice U8) (present : Slice Bo
     0#usize (by simp) hxsb (by
       simp [Slice.length, deref_val, hxsl]
       have : readIn present.val bytes.val k.val p.val b.val ≤ blockData bytes.val k.val b.val + p.val := by
-        unfold readIn; exact le_trans (List.length_filter_le _ _) (by simp)
+        unfold readIn countInBlock; exact le_trans (List.length_filter_le _ _) (by simp)
       have : blockData bytes.val k.val b.val + p.val ≤ 255 := by unfold blockData; omega
       omega) as ⟨ys, hys⟩
   have hys' : ys.val = readVals lines.val start.val xs.val := by rw [hys]; simp [deref_val]
@@ -1935,7 +1935,7 @@ theorem disagreements_le_wrong (P : List U8) (bytes k p : Nat) (lines : List U8)
     List.countP_congr (fun j hj => by rw [hpred j (List.mem_range.mp hj)])]
   rw [countP_range_getD L 0 (fun q => horner (blockPoly P bytes k b c) (toGF (posU8 q)) !=
         toGF (lines.getD ((start + q) * 20 + c) 0#u8))]
-  unfold wrongIn wrongLines
+  unfold wrongIn wrongLines countInBlock
   rw [← hkbdef, ← hstart, ← List.countP_eq_length_filter]
   have : (List.range (kb + p)).countP (fun q => present.getD (start + q) false &&
       lineAt lines (start + q) != lineAt (encLines P bytes k p) (start + q)) =
@@ -1959,7 +1959,7 @@ theorem disagreements_le_wrong (P : List U8) (bytes k p : Nat) (lines : List U8)
 
 theorem blockXs_length (present : List Bool) (bytes k p b : Nat) :
     (blockXs present bytes k p b).length = readIn present bytes k p b := by
-  simp [blockXs, readPos, readIn]
+  simp [blockXs, readPos, readIn, countInBlock]
 
 /-- A block decoded within the error bound is the block's data. -/
 theorem blockOk_rows (P : List U8) (bytes k p : Nat) (lines : List U8) (present : List Bool) (b : Nat)

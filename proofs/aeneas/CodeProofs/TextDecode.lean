@@ -319,7 +319,7 @@ theorem text_round_trip_proof (hh : KeyshareSpec.HashOk inst hash) (h : keyshare
       intro b hb'
       rw [hpl2] at hb' ⊢
       refine le_trans (hkeep b hb') ?_
-      unfold KeyshareSpec.keptIn KeyshareSpec.readIn
+      unfold KeyshareSpec.keptIn KeyshareSpec.readIn KeyshareSpec.countInBlock
       apply filter_len_mono
       intro q hq hin
       simp only [List.mem_range] at hq
