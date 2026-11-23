@@ -59,7 +59,7 @@ field arithmetic, polynomials and the Berlekamp--Welch decoder, but also
 splitting and combining shares, the error-correcting line code, the
 encrypted container, and the printed text format with its header, base32
 lines, line numbers and checksums. What the code is proved to do is stated
-in one short file of sixteen theorems, \texttt{KeyshareSpec.lean}, so that
+in one short file of sixteen theorems, \texttt{KeyshareSpec.lean}, written in a small vocabulary of named definitions, so that
 a reader can check the guarantees without reading the code or the proofs:
 any $t$ shares give back the secret and fewer reveal nothing; a printed file
 reads back from any of its lines that keep a header line and enough lines of
@@ -983,19 +983,42 @@ The theorems so far are about the core's building blocks. Each is a step
 in the argument, and checking that the steps add up to what the program
 promises means reading many of them, and some of the code. The file
 \texttt{proofs/aeneas/KeyshareSpec.lean}, with the definitions it uses in
-\texttt{KeyshareSpec/Defs.lean} (about 560 lines together), states instead
-what the program's own entry points do: \texttt{split\_shamir},
-\texttt{split\_xor} and \texttt{combine}; \texttt{fec::encode} and
-\texttt{fec::decode}; \texttt{container::seal} and \texttt{container::open};
-and \texttt{text::encode} and \texttt{text::decode}. These two files are what
-a reader needs to check. The proofs (\texttt{CodeProofs/}, about 11{,}000
-lines) and the translated code don't need to be read: Lean checks that the
-proofs establish exactly these statements about exactly this code.
+\texttt{KeyshareSpec/Defs.lean} (about 670 lines together, most of them
+comments), states instead what the program's own entry points do:
+\texttt{split\_shamir}, \texttt{split\_xor} and \texttt{combine};
+\texttt{fec::encode} and \texttt{fec::decode}; \texttt{container::seal} and
+\texttt{container::open}; and \texttt{text::encode} and \texttt{text::decode}.
+These two files are what a reader needs to check. The proofs
+(\texttt{CodeProofs/}, about 11{,}000 lines) and the translated code don't
+need to be read: Lean checks that the proofs establish exactly these
+statements about exactly this code.
+
+The statements are written to be checked a piece at a time, following
+Lamport's advice on structured proofs~\cite{lamport21}: name every idea that
+recurs, and build each name only from earlier ones. \texttt{Defs.lean} is a
+vocabulary of about forty short definitions in ten groups, each with a
+sentence saying what it means. For example, \lean{Distinct J n} says that
+\lean{J} names distinct shares among \lean{n};
+\lean{ForEachChoice t n shares P} says that \lean{P} holds of every choice
+of \lean{t} or more of the shares, in any order; and
+\lean{Recovers chosen thr secret} says that however the shares are passed
+in, \texttt{combine} returns exactly the secret and reports no bad shares.
+The three counts the line code needs, of the lines in a block that were read,
+that are wrong, or that were kept, are one-line uses of a single
+\lean{countInBlock}. Each theorem is then its variables, its named
+hypotheses, and a short conclusion in that vocabulary
+(\cref{sec:leanspec} shows four). The restatement costs no new proofs: a
+200-line file, \texttt{CodeProofs/Readable.lean}, derives each statement from
+the corresponding theorem about the code by unfolding the definitions.
+\texttt{proofs/render-spec.py} prints the two files as a web page in which
+every defined name links to its definition, and each definition lists what
+uses it.
 
 Each statement is a Hoare triple about a translated function, so it also
 says that the function returns normally: no panic, no overflow, no
 out-of-bounds index, and termination. Size hypotheses such as
-$256\,(\mathit{bytes}+20) \le \mathtt{Usize.max}$ only keep lengths inside a
+\lean{Fits (256 * (payload.length + 20))}, that is
+$256\,(\mathit{bytes}+20) \le \mathtt{Usize.max}$, only keep lengths inside a
 \texttt{usize}; on the 64-bit targets keyshare runs on they always hold. The
 file ends with a command that fails the build if any of the sixteen theorems
 depends on \lean{sorry} or on an axiom other than Lean's three standard ones
@@ -1242,6 +1265,8 @@ and are reused directly, and because Lean's kernel checks the proofs.
   arXiv:2404.02680.
 \bibitem{verus} A.~Lattuada et al. \emph{Verus: Verifying Rust programs using
   linear ghost types.} OOPSLA 2023.
+\bibitem{lamport21} L.~Lamport. \emph{How to write a 21st century proof.}
+  Journal of Fixed Point Theory and Applications 11, 2012.
 \end{thebibliography}
 
 \appendix
@@ -1394,41 +1419,95 @@ theorem berlekamp_welch_correct (xs ys : Slice U8) (k : Usize)
     ∀ z, horner (gfList f.val) z = horner c z
 \end{Verbatim}
 
-\subsection{Part III: the specification (\texttt{proofs/aeneas/KeyshareSpec.lean})}
+\subsection{Part III: the specification (\texttt{proofs/aeneas/KeyshareSpec.lean})}\label{sec:leanspec}
 
-Four of the sixteen statements, as they appear in the file;
-\lean{encode} and \lean{decode} in \lean{fec\_round\_trip} are
-\texttt{keyshare\_core.fec}'s. \lean{Encodes bytes lens L} says that
-\lean{bytes} is the lists \lean{L} one after another and \lean{lens} their
-lengths; \lean{pick} selects shares by index.
+Some of the vocabulary of \texttt{KeyshareSpec/Defs.lean}, then four of the
+sixteen statements, as they appear in the files. \lean{m \{\{ r => P r \}\}}
+says that running \lean{m} returns normally with a result \lean{r}
+satisfying \lean{P}. \lean{encode} and \lean{decode} in
+\lean{fec\_round\_trip} are \texttt{keyshare\_core.fec}'s.
+
+\begin{Verbatim}
+def Fits (x : Nat) : Prop := x ≤ Usize.max
+
+def ValidThreshold (t n : Usize) : Prop := 1 ≤ t.val ∧ t.val ≤ n.val ∧ n.val ≤ 255
+
+def ShamirInputs (secret coeffs : Slice U8) (t n : Usize) : Prop :=
+  ValidThreshold t n ∧ coeffs.length = secret.length * (t.val - 1)
+
+def ReturnsShares (m : Result (core.result.Result (alloc.vec.Vec
+      (alloc.vec.Vec U8)) keyshare_core.sharing.Error))
+    (P : List (List U8) → Prop) : Prop :=
+  m {{ r => ∃ shares, r = .Ok shares ∧ P (shareList shares) }}
+
+def Distinct (J : List Nat) (n : Nat) : Prop := J.Nodup ∧ ∀ j ∈ J, j < n
+
+def ForEachChoice (t n : Nat) (shares : List (List U8))
+    (P : List (List U8) → Prop) : Prop :=
+  ∀ J, Distinct J n → t ≤ J.length → P (pick shares J)
+
+def CombinesTo (chosen : List (List U8)) (thr : Option Usize)
+    (Q : keyshare_core.sharing.Combined → Prop) : Prop :=
+  ∀ bytes lens, Encodes bytes lens chosen →
+    keyshare_core.sharing.combine bytes lens thr {{ res =>
+      ∃ c, res = .Ok c ∧ Q c }}
+
+def Recovers (chosen : List (List U8)) (thr : Option Usize)
+    (secret : Slice U8) : Prop :=
+  CombinesTo chosen thr (fun c =>
+    c.secret.val = secret.val ∧ c.bad_shares.val = [])
+
+def countInBlock (counts : Nat → Bool) (bytes k p b : Nat) : Nat :=
+  ((List.range (blockData bytes k b + p)).filter
+    (fun q => counts (b * (k + p) + q))).length
+
+def readIn (present : List Bool) (bytes k p b : Nat) : Nat :=
+  countInBlock (fun i => present.getD i false) bytes k p b
+
+def EnoughInEachBlock (L : Layout) (avail : Nat → Nat) : Prop :=
+  ∀ b < numBlocks L.bytes L.k, blockData L.bytes L.k b ≤ avail b
+
+def EnoughRead (L : Layout) (present : List Bool) : Prop :=
+  EnoughInEachBlock L (readIn present L.bytes L.k L.p)
+
+def ReadCorrectly (L : Layout) (sent recv : List U8)
+    (present : List Bool) : Prop :=
+  ∀ i < totalLines L.bytes L.k L.p, present.getD i false = true →
+    lineAt recv i = lineAt sent i
+\end{Verbatim}
+
+\noindent
+\lean{pick shares J} selects the shares with indices \lean{J};
+\lean{Encodes bytes lens L} says that \lean{bytes} is the lists \lean{L} one
+after another and \lean{lens} their lengths; \lean{Layout} holds the payload
+size and the data and parity lines per block; \lean{blockData},
+\lean{numBlocks}, \lean{totalLines} and \lean{lineAt} are the block
+arithmetic. \lean{EnoughKept} is \lean{EnoughRead} for the lines of a printed
+file, counting with \lean{keptIn} the numbered lines of each block (at
+positions \lean{numberedAt k p i = 1 + i + i / (k + p)} in the file) that
+appear among the lines read; \lean{OnlyLinesOf out input} says each line of
+\lean{input} is empty, a comment (\lean{35\#u8} is the byte \texttt{\#}), or
+a line of \lean{out}; and \lean{Joined} is \lean{Encodes} for plain lists.
 
 \begin{Verbatim}
 theorem shamir_round_trip (secret coeffs : Slice U8) (t n : Usize)
-    (hvalid : 1 ≤ t.val ∧ t.val ≤ n.val ∧ n.val ≤ 255 ∧
-      coeffs.length = secret.length * (t.val - 1))
-    (hsize : secret.length + 2 ≤ Usize.max) :
-    split_shamir secret coeffs t n {{ r => ∃ shares, r = .Ok shares ∧
-      ∀ J : List Nat, J.Nodup → (∀ j ∈ J, j < n.val) → t.val ≤ J.length →
-      ∀ (bytes : Slice U8) (lens : Slice Usize),
-        Encodes bytes lens (pick (shareList shares) J) →
-      ∀ thr : Option Usize, (thr = some t ∨ thr = none) →
-        combine bytes lens thr {{ res => ∃ c, res = .Ok c ∧
-          c.secret.val = secret.val ∧ c.bad_shares.val = [] }} }}
+    (hin : ShamirInputs secret coeffs t n)
+    (hfit : Fits (secret.length + 2)) :
+    ReturnsShares (split_shamir secret coeffs t n) (fun shares =>
+      ForEachChoice t.val n.val shares (fun chosen =>
+        Recovers chosen (some t) secret ∧ Recovers chosen none secret))
 
 theorem fec_round_trip (payload : Slice U8) (k p : Usize)
-    (hlay : 0 < payload.length ∧ 0 < k.val ∧ k.val + p.val ≤ 255)
-    (hsize : 256 * (payload.length + 20) ≤ Usize.max) :
+    (hlay : (fecLayout payload k p).Valid)
+    (hfit : Fits (256 * (payload.length + 20))) :
+    let L := fecLayout payload k p
     encode payload k p {{ r => ∃ lines, r = some lines ∧
-      lines.val.length = totalLines payload.length k.val p.val * 20 ∧
+      lines.val.length = totalLines L.bytes L.k L.p * 20 ∧
       ∀ (recv : Slice U8) (present : Slice Bool),
-        recv.length = totalLines payload.length k.val p.val * 20 →
-        present.length = totalLines payload.length k.val p.val →
-        (∀ i < totalLines payload.length k.val p.val,
-          present.val.getD i false = true →
-          lineAt recv.val i = lineAt lines.val i) →
-        (∀ b < numBlocks payload.length k.val,
-          blockData payload.length k.val b ≤
-            readIn present.val payload.length k.val p.val b) →
+        recv.length = totalLines L.bytes L.k L.p * 20 →
+        present.length = totalLines L.bytes L.k L.p →
+        ReadCorrectly L lines.val recv.val present.val →
+        EnoughRead L present.val →
         decode recv present (Slice.len payload) k p {{ res =>
           ∃ d, res = .Ok d ∧ d.payload.val = payload.val ∧
             d.corrected.val = [] }} }}
@@ -1436,7 +1515,7 @@ theorem fec_round_trip (payload : Slice U8) (k p : Usize)
 theorem container_canonical {P : Type}
     (inst : keyshare_core.container.Primitives P) (p : P)
     (hp : PrimitivesOk inst p) (sealed material : Slice U8)
-    (v : alloc.vec.Vec U8) (hsize : sealed.length + 200 ≤ Usize.max)
+    (v : alloc.vec.Vec U8) (hfit : Fits (sealed.length + 200))
     (H : keyshare_core.container.open inst p sealed material = ok (.Ok v))
     (plaintext id iv : Slice U8) (hpt : plaintext.val = v.val)
     (hid : id.val = (sealed.val.drop 4).take 5)
@@ -1448,31 +1527,20 @@ theorem text_round_trip {H : Type} (inst : keyshare_core.text.Hash H)
     (hash : H) (hh : HashOk inst hash) (h : keyshare_core.text.Header)
     (payload : Slice U8) (hv : keyshare_core.text.header_valid h = ok true)
     (hpl : payload.length = h.bytes.val)
-    (hsize : 1280 * (h.bytes.val + 20) + 400 ≤ Usize.max) :
+    (hfit : Fits (1280 * (h.bytes.val + 20) + 400)) :
+    let L := layoutOf h
     keyshare_core.text.encode inst hash h payload {{ r =>
       ∃ (bytes : alloc.vec.Vec U8) (lens : alloc.vec.Vec Usize)
         (out : List (List U8)),
-      r = some (bytes, lens) ∧ bytes.val = out.flatten ∧
-      lens.val.map (·.val) = out.map List.length ∧
+      r = some (bytes, lens) ∧ Joined bytes.val lens.val out ∧
       ∀ (input : List (List U8)) (inB : Slice U8) (inL : Slice Usize),
-        inB.val = input.flatten →
-        inL.val.map (·.val) = input.map List.length →
-        2 * inB.length + 2 ≤ Usize.max →
-        (∀ l ∈ input, l = [] ∨ l.head? = some 35#u8 ∨ l ∈ out) →
-        out.getD 0 [] ∈ input →
-        (∀ b < numBlocks h.bytes.val h.k.val,
-          blockData h.bytes.val h.k.val b ≤
-            keptIn out input h.bytes.val h.k.val h.p.val b) →
+        Joined inB.val inL.val input → Fits (2 * inB.length + 2) →
+        OnlyLinesOf out input → out.getD 0 [] ∈ input →
+        EnoughKept L out input →
         keyshare_core.text.decode inst hash inB inL {{ res =>
           ∃ d, res = .Ok d ∧ d.header = h ∧
             d.fec.payload.val = payload.val }} }}
 \end{Verbatim}
-
-\noindent
-Here \lean{keptIn out input bytes k p b} counts the numbered lines of block
-\lean{b} (at positions \lean{numberedAt k p i = 1 + i + i / (k + p)} in
-\lean{out}) that appear in \lean{input}, and \lean{35\#u8} is the byte
-\texttt{\#}.
 
 \noindent
 To check the proofs: install Lean~4.28 (\texttt{elan} reads
