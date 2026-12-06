@@ -6,8 +6,14 @@ mod common;
 use common::*;
 use std::process::Command;
 
+/// How python3 is run, for both the check and the decoder. `-E` ignores
+/// PYTHON* variables but keeps the user's site-packages, where `pip3
+/// install` puts packages for the system Python.
+const PYTHON_FLAGS: &[&str] = &["-E"];
+
 fn python_ready() -> bool {
     Command::new("python3")
+        .args(PYTHON_FLAGS)
         .args(["-c", "import cryptography"])
         .output()
         .is_ok_and(|o| o.status.success())
@@ -16,7 +22,7 @@ fn python_ready() -> bool {
 fn decode_with_spec(out: &str, ct: &str, shares: &[String]) -> (bool, String) {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/spec_decoder.py");
     let o = Command::new("python3")
-        .arg("-I")
+        .args(PYTHON_FLAGS)
         .arg(script)
         .arg(out)
         .arg(ct)
