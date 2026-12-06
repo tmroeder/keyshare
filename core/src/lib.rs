@@ -5,6 +5,8 @@
 //! * [`gf`]: arithmetic in GF(2^8) modulo x^8 + x^4 + x^3 + x^2 + 1 (0x11d).
 //! * [`poly`]: polynomial evaluation, Lagrange interpolation and
 //!   Berlekamp–Welch decoding over GF(2^8).
+//! * [`gf10`], [`poly10`] and [`linecode`]: the same over GF(2^10)
+//!   (x^10 + x^3 + 1), for the code within each printed line.
 //! * [`shamir`] and [`xor`]: the arithmetic of the two sharing schemes.
 //! * [`container`]: the encrypted container, over AES-256 and HMAC-SHA512.
 //! * [`fec`]: the Reed–Solomon block code of the printed format.
@@ -39,7 +41,10 @@ extern crate alloc;
 pub mod container;
 pub mod fec;
 pub mod gf;
+pub mod gf10;
+pub mod linecode;
 pub mod poly;
+pub mod poly10;
 pub mod shamir;
 pub mod sharing;
 pub mod text;
