@@ -206,6 +206,213 @@ theorem totalLines_lt (bytes k p : Nat) (hk : 0 < k) (hp : p ≤ 255) (hb : byte
   have := total_lines_bound bytes k p hk hp
   omega
 
+/-! ### Counting the numbered lines
+
+Before allocating for the payload its header claims, `decode` counts the
+numbered lines of the file and refuses it when they are fewer than the
+payload's data lines. These show that the check never refuses a file the
+round trip below accepts. -/
+
+/-- Whether `numbered_lines` counts line `l`: it is not empty, not a comment,
+and not a header line. -/
+def isNum (l : List U8) : Bool := !l.isEmpty && l.head? != some 35#u8 && l.take 10 != KS
+
+theorem lineL_isNum (T i : Nat) (line : List U8) (c : Nat) : isNum (lineL T i line c) = true := by
+  have hne := lineL_ne_nil T i line c
+  have hh := lineL_head2 T i line c
+  obtain ⟨a, t, ht⟩ := List.exists_cons_of_ne_nil hne
+  rw [ht] at hh ⊢
+  have ha := hh a (by simp)
+  have h35 : a ≠ 35#u8 := by
+    rintro rfl; rcases ha with h | ⟨h1, _⟩
+    · simp at h
+    · simp at h1
+  have h75 : a ≠ 75#u8 := by
+    rintro rfl; rcases ha with h | ⟨_, h2⟩
+    · simp at h
+    · simp at h2
+  simp [isNum, h35, h75, KS]
+
+theorem is_numbered_spec (h : keyshare_core.text.Header) (E HL : List U8) (hHL : HL.take 10 = KS)
+    (line : Slice U8) (hin : InLine inst hash h E HL line.val) :
+    keyshare_core.text.is_numbered line ⦃ r => r = isNum line.val ⦄ := by
+  unfold keyshare_core.text.is_numbered
+  step as ⟨b, hb⟩
+  by_cases he : line.val = []
+  · have : b = true := by simpa [he, Slice.length] using hb
+    subst this
+    simp [isNum, he]
+  · have : b = false := by simpa [he, Slice.length] using hb
+    subst this
+    simp only [Bool.false_eq_true, ite_false]
+    obtain ⟨a, t, ht⟩ := List.exists_cons_of_ne_nil he
+    have hl0 : 0 < line.val.length := by rw [ht]; simp
+    step as ⟨x, hx⟩
+    have hxa : x = a := by rw [hx]; simp [ht]
+    subst hxa
+    by_cases h35 : x = 35#u8
+    · simp [h35, isNum, ht]
+    · simp only [h35, ite_false]
+      rcases hin with h0 | hc | hH | ⟨i, _, iu, cc', _, _, _, hr⟩
+      · exact absurd h0 he
+      · rw [ht] at hc; simp at hc; exact absurd hc h35
+      · step with is_header_line_true line (by rw [hH, hHL]) as ⟨r, hr⟩
+        subst hr
+        simp [isNum, hH, hHL]
+      · have hnot : ∀ c, line.val.head? = some c → c.val < 97 ∧ c ≠ 75#u8 :=
+          not_header_line line.val (Or.inr (Or.inr ⟨_, _, _, _, hr⟩))
+        step with is_header_line_false line hnot as ⟨r, hr'⟩
+        subst hr'
+        simp [hr, lineL_isNum]
+
+theorem numbered_loop_spec (h : keyshare_core.text.Header) (E HL : List U8) (hHL : HL.take 10 = KS)
+    (bytes : Slice U8) (lens : Slice Usize) (ls : List (List U8))
+    (hb : bytes.val = ls.flatten) (hl : lens.val.map (·.val) = ls.map List.length)
+    (hall : ∀ l ∈ ls, InLine inst hash h E HL l)
+    (n start j : Usize)
+    (hj : j.val ≤ ls.length) (hstart : start.val = (ls.take j.val).flatten.length)
+    (hn : n.val = ((ls.take j.val).filter isNum).length) :
+    keyshare_core.text.numbered_lines_loop bytes lens n start j ⦃ r =>
+      r.val = (ls.filter isNum).length ⦄ := by
+  unfold keyshare_core.text.numbered_lines_loop
+  have hll : lens.val.length = ls.length := by have := congrArg List.length hl; simpa using this
+  have hbl : bytes.val.length ≤ Usize.max := by scalar_tac
+  have hlmax : ls.length ≤ Usize.max := by rw [← hll]; scalar_tac
+  if hjl : j < Slice.len lens then
+    simp only [hjl, ite_true]
+    have hjl' : j.val < ls.length := by simp at hjl; omega
+    step as ⟨len, hlenv⟩
+    have hlen_eq : len.val = (ls[j.val]).length := by
+      have := congrArg (fun l => l[j.val]?) hl
+      simp only [List.getElem?_map, List.getElem?_eq_getElem hjl',
+        List.getElem?_eq_getElem (show j.val < lens.val.length by omega), Option.map_some] at this
+      rw [hlenv]; exact Option.some.inj this
+    have hfl : (ls.take (j.val + 1)).flatten.length ≤ bytes.val.length := by
+      rw [hb]
+      have := congrArg (fun l => l.flatten.length) (List.take_append_drop (j.val + 1) ls)
+      simp only [List.flatten_append, List.length_append] at this
+      omega
+    have hts := flatten_take_succ ls j.val hjl'
+    step with get_line_spec bytes start len (by omega) as ⟨line, hline⟩
+    have hlv : line.val = ls[j.val] := by
+      rw [hline, hb, hstart, hlen_eq]; exact flatten_slice ls j.val hjl'
+    have hin := hall _ (List.getElem_mem hjl')
+    rw [← hlv] at hin
+    step with is_numbered_spec inst hash h E HL hHL (alloc.vec.Vec.deref line)
+      (by rw [deref_val_any]; exact hin) as ⟨b, hb'⟩
+    subst hb'
+    have htake : ((ls.take (j.val + 1)).filter isNum).length =
+        ((ls.take j.val).filter isNum).length + (if isNum line.val then 1 else 0) := by
+      rw [List.take_add_one, List.getElem?_eq_getElem hjl', Option.toList_some, List.filter_append,
+        List.length_append, ← hlv]
+      simp only [List.filter_cons, List.filter_nil]
+      split <;> simp
+    have hnle : ((ls.take j.val).filter isNum).length ≤ j.val :=
+      le_trans (List.length_filter_le _ _) (by simp)
+    have hst : start.val + len.val ≤ Usize.max := by omega
+    rw [deref_val_any]
+    by_cases hnum : isNum line.val = true
+    · simp only [hnum, ite_true]
+      step as ⟨n1, hn1⟩
+      step as ⟨start1, hstart1⟩
+      step as ⟨j1, hj1⟩
+      step with numbered_loop_spec h E HL hHL bytes lens ls hb hl hall n1 start1 j1 (by omega)
+        (by rw [hstart1, hj1, hstart, hts, hlen_eq]) (by rw [hj1, htake, hn1, hn, hnum]; simp)
+        as ⟨r, hr⟩
+      exact hr
+    · simp only [hnum, Bool.false_eq_true, ite_false]
+      step as ⟨start1, hstart1⟩
+      step as ⟨j1, hj1⟩
+      step with numbered_loop_spec h E HL hHL bytes lens ls hb hl hall n start1 j1 (by omega)
+        (by rw [hstart1, hj1, hstart, hts, hlen_eq]) (by rw [hj1, htake, hn]; simp [hnum])
+        as ⟨r, hr⟩
+      exact hr
+  else
+    simp only [hjl, ite_false, WP.spec_ok]
+    have : j.val = ls.length := by simp at hjl; omega
+    rw [hn, this, List.take_length]
+termination_by ls.length - j.val
+decreasing_by all_goals (simp_wf; have h1 : (1#usize : Usize).val = 1 := rfl; omega)
+
+open KeyshareSpec (numBlocks dataLines blockData countInBlock totalLines keptIn numberedAt)
+
+theorem sum_le_sum_range (f g : Nat → Nat) (n : Nat) (h : ∀ b < n, f b ≤ g b) :
+    ((List.range n).map f).sum ≤ ((List.range n).map g).sum := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    rw [List.range_succ, List.map_append, List.map_append, List.sum_append, List.sum_append]
+    have := ih (fun b hb => h b (by omega))
+    have := h n (by omega)
+    simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
+    omega
+
+/-- The lines of the first `B` blocks for which `g` holds number the sum of
+`countInBlock g` over those blocks. -/
+theorem count_blocks (bytes k p : Nat) (hk : 0 < k) (g : Nat → Bool) :
+    ∀ B, B ≤ numBlocks bytes k →
+      ((List.range (min (B * k) (dataLines bytes) + B * p)).filter g).length =
+        ((List.range B).map (fun b => countInBlock g bytes k p b)).sum := by
+  intro B hB
+  induction B with
+  | zero => simp
+  | succ B ih =>
+    have hs := block_start_lt bytes k B hk (by omega)
+    have e1 : min (B * k) (dataLines bytes) + B * p = B * (k + p) := by
+      rw [Nat.mul_add]; omega
+    have e2 : min ((B + 1) * k) (dataLines bytes) + (B + 1) * p =
+        B * (k + p) + (blockData bytes k B + p) := by
+      unfold blockData; rw [Nat.add_mul, Nat.add_mul, Nat.mul_add]; omega
+    rw [e2, List.range_add, List.filter_append, List.length_append, List.filter_map,
+      List.length_map, ← e1, ih (by omega), List.range_succ, List.map_append, List.sum_append]
+    simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, Nat.add_zero, countInBlock]
+    rw [e1]
+    rfl
+
+/-- **Enough numbered lines.** If `input` keeps enough numbered lines of each
+block of a file (whose numbered lines `R i` are distinct and are counted by
+`isNum`), it has at least as many numbered lines as the payload has data
+lines. -/
+theorem enough_numbered (bytes k p : Nat) (hk : 0 < k) (HL : List U8) (R : Nat → List U8)
+    (hR : ∀ i j, i < totalLines bytes k p → j < totalLines bytes k p → R i = R j → i = j)
+    (hRn : ∀ i, isNum (R i) = true) (input : List (List U8))
+    (hkeep : ∀ b < numBlocks bytes k, blockData bytes k b ≤
+        keptIn (fileLines HL (totalLines bytes k p) (k + p) R) input bytes k p b) :
+    dataLines bytes ≤ (input.filter isNum).length := by
+  let out := fileLines HL (totalLines bytes k p) (k + p) R
+  let g : Nat → Bool := fun i => decide (out.getD (numberedAt k p i) [] ∈ input)
+  let J := (List.range (totalLines bytes k p)).filter g
+  have hJ : dataLines bytes ≤ J.length := by
+    have hc := count_blocks bytes k p hk g (numBlocks bytes k) le_rfl
+    have hcov := blocks_cover bytes k hk
+    have e : min (numBlocks bytes k * k) (dataLines bytes) + numBlocks bytes k * p =
+        totalLines bytes k p := by
+      unfold totalLines; omega
+    rw [e] at hc
+    have hs := sum_le_sum_range (blockData bytes k) (fun b => countInBlock g bytes k p b)
+      (numBlocks bytes k) hkeep
+    have hd := sum_blockData bytes k hk (numBlocks bytes k) le_rfl
+    show dataLines bytes ≤ ((List.range (totalLines bytes k p)).filter g).length
+    omega
+  have hJnd : J.Nodup := List.nodup_range.filter _
+  have hmap : (J.map R).Nodup := by
+    apply List.Nodup.map_on _ hJnd
+    intro i hi j hj e
+    exact hR i j (List.mem_range.mp (List.mem_filter.mp hi).1)
+      (List.mem_range.mp (List.mem_filter.mp hj).1) e
+  have hsub : J.map R ⊆ input.filter isNum := by
+    intro l hl
+    obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hl
+    have hiT : i < totalLines bytes k p := List.mem_range.mp (List.mem_filter.mp hi).1
+    have hg : g i = true := (List.mem_filter.mp hi).2
+    have hout : out.getD (numberedAt k p i) [] = R i := by
+      unfold numberedAt; exact fileLines_get _ _ _ (by omega) _ _ hiT
+    simp only [g, hout, decide_eq_true_eq] at hg
+    exact List.mem_filter.mpr ⟨hg, hRn i⟩
+  calc dataLines bytes ≤ J.length := hJ
+    _ = (J.map R).length := (List.length_map _).symm
+    _ ≤ (input.filter isNum).length := (List.subperm_of_subset hmap hsub).length_le
+
 /-- **A rendered header line parses back to the header.** -/
 theorem header_round_trip_proof (hh : KeyshareSpec.HashOk inst hash) (h : keyshare_core.text.Header)
     (hv : keyshare_core.text.header_valid h = ok true) :
@@ -291,6 +498,22 @@ theorem text_round_trip_proof (hh : KeyshareSpec.HashOk inst hash) (h : keyshare
     as ⟨fr, hfr⟩
   subst hfr
   simp only
+  -- The file has enough numbered lines, so the early check passes.
+  step with data_lines_spec h.bytes (by omega) as ⟨need, hneed⟩
+  have hHL10 : (headerL h cc.val).take 10 = KS := headerL_take10 h cc.val
+  step with numbered_loop_spec inst hash h lines.val (headerL h cc.val) hHL10 inB inL input hb hl hinl
+    0#usize 0#usize 0#usize (by simp) (by simp) (by simp) as ⟨have_, hhave⟩
+  have henough : dataLines h.bytes.val ≤ (input.filter isNum).length := by
+    apply enough_numbered h.bytes.val h.k.val h.p.val hk (headerL h cc.val) (RL inst hash h lines.val)
+    · intro i j _ _ e
+      exact lineL_inj _ _ _ _ _ _ _ (by simp [KeyshareSpec.lineAt]) (by simp [KeyshareSpec.lineAt]) e
+    · intro i; exact lineL_isNum _ _ _ _
+    · exact hkeep
+  have hnotlt : ¬ have_ < need := by
+    intro hlt
+    have : have_.val < need.val := hlt
+    omega
+  simp only [hnotlt, ite_false]
   step with collector_spec h hk (by omega) hsz as ⟨c, hc1, hc2, hc3, hc4⟩
   have hinv := collector_inv h lines.val c ⟨hc1, hc2, hc3, hc4⟩
   have hallowed : ∀ l ∈ input, Allowed inst hash h lines.val l := by

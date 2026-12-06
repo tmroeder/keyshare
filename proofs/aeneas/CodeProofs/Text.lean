@@ -1583,6 +1583,13 @@ theorem parse_line_lineL (input : Slice U8) (total index : Nat) (line : List U8)
   have h36 : ¬ (alloc.vec.Vec.len chars != 36#usize) = true := by
     simp only [bne_iff_ne, ne_eq, Decidable.not_not]
     apply UScalar.eq_of_val_eq; simp [hcv, hcs, hel]
+  -- The number is followed by 36 characters, so parse_line keeps it as the
+  -- number (the data-only reading applies only when 36 don't follow).
+  have hsk : skip > 0#usize := by
+    have : 0 < (decL (index + 1)).length := List.length_pos_iff.mpr (decL_ne_nil _)
+    scalar_tac
+  simp only [hsk, ite_true, h36, Bool.false_eq_true, ite_false]
+  simp only [bind_ok]
   simp only [h36, Bool.false_eq_true, ite_false]
   step with slice_of_loop_spec (alloc.vec.Vec.deref chars) 0#usize 32#usize (alloc.vec.Vec.new U8)
     0#usize (by simp) (by simp [deref_val, hcv, hcs, hel]) (by simp) as ⟨body, hbody⟩
