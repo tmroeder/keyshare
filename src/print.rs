@@ -19,7 +19,9 @@ body { font-family: Georgia, 'Times New Roman', serif; font-size: 10.5pt; line-h
 .sheet:last-child { break-after: auto; page-break-after: auto; }
 h1 { font-size: 22pt; margin: 0 0 2pt; }
 .sub { font-size: 12pt; margin: 0 0 10pt; }
-.held { font-size: 12pt; margin: 14pt 0 16pt; }
+.held { font-size: 12pt; margin: 14pt 0 16pt; display: flex; gap: 14pt; align-items: baseline; }
+.held .blank { flex: 1; border-bottom: 1px solid #000; min-width: 0; }
+.held .blank.date { flex: 0 0 30%; }
 pre.lines { font-family: 'DejaVu Sans Mono', Menlo, Consolas, monospace; font-size: 11.5pt; line-height: 1.55;
             border-top: 1px solid #000; border-bottom: 1px solid #000; padding: 8pt 0; margin: 0 0 12pt; }
 .how { font-size: 10.5pt; }
@@ -59,7 +61,7 @@ fn section(header: &Header, payload: &[u8]) -> String {
     };
     format!(
         "<section class=\"sheet\">\n<h1>keyshare &mdash; {title}</h1>\n<p class=\"sub\">{sub}</p>\n\
-         <p class=\"held\">Held by: ________________________________________ &emsp; Date: __________________</p>\n\
+         <div class=\"held\"><span>Held by:</span><span class=\"blank\"></span><span>Date:</span><span class=\"blank date\"></span></div>\n\
          <pre class=\"lines\">{}</pre>\n<div class=\"how\">\n<p>{}</p>\n\
          <p>With the program ({}):<br><code>keyshare recover</code> &mdash; step by step: type in the pages (or load them from files), then save the file. Every line is checked as it is typed; press Enter to skip an unreadable line.<br>\
          <code>keyshare decrypt --out FILE CIPHERTEXT SHARE...</code> &mdash; when all the files are at hand.<br>\
@@ -102,6 +104,10 @@ mod tests {
         assert_eq!(doc.matches("<section class=\"sheet\">").count(), 2);
         assert_eq!(doc.matches("<section class=\"sheet spec\">").count(), 2);
         assert!(doc.contains("Share 2 of 3") && doc.contains("Any 2 of the 3 shares"));
+        // The blanks are boxes sized by the page, not runs of underscores
+        // that wrap at some font sizes.
+        assert!(!doc.contains("___"));
+        assert_eq!(doc.matches("class=\"blank").count(), 4);
         // The lines on the page decode to the same payload.
         let pre = doc
             .split("<pre class=\"lines\">")

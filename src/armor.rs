@@ -240,7 +240,8 @@ impl Header {
         vec![
             format!("{}.", self.description()),
             format!("File id {}. {} lines.", format_id(&self.id), self.total_lines()),
-            "Held by: ________________________________   Date: ______________".to_string(),
+            "Held by:".to_string(),
+            "Date:".to_string(),
             self.requirement(),
             format!("Program: {}", crate::spec::PROJECT_URL),
             "  keyshare recover   (step by step: type in the pages or load the files, then save)".to_string(),
