@@ -19,7 +19,7 @@ USAGE:
       Encrypts INPUT. Writes PREFIX.ciphertext.txt and PREFIX.share1.txt ...
       PREFIX.shareN.txt. With --threshold T (1 <= T <= N <= 255) any T shares
       decrypt; without it, all N are needed. --parity sets the extra
-      error-correction lines (default 14%, at least 2 per block). --print also
+      error-correction lines (default 25%, at least 3 per block). --print also
       writes PREFIX.print.html (see print).
 
   keyshare decrypt --out OUTPUT [--threshold T] [--legacy] [--force] CIPHERTEXT SHARE...

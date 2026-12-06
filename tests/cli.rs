@@ -203,7 +203,8 @@ fn random_line_loss_up_to_the_parity_is_repaired() {
 fn too_much_damage_is_reported() {
     let s = Setup::new(200, &["--shares", "2", "--threshold", "2", "--parity", "0"]);
     let share = read(&s.share(1));
-    let damaged = edit_lines(&share, &[0, 1, 2], |_| String::new());
+    // Every block has at least 3 parity lines, so lose 4.
+    let damaged = edit_lines(&share, &[0, 1, 2, 3], |_| String::new());
     let p = s.dir.path("bad");
     std::fs::write(&p, damaged).unwrap();
     let (code, out, _) = run(&["check", &p], "");
@@ -364,8 +365,8 @@ fn type_in_a_share() {
     let text = read(&s.share(2));
     let lines = body_lines(&text);
     let header = header_line(&text);
-    // Share payload is 34 bytes: 2 data lines + 2 parity lines.
-    assert_eq!(lines.len(), 4);
+    // Share payload is 34 bytes: 2 data lines + 3 parity lines (the minimum).
+    assert_eq!(lines.len(), 5);
     let retyped = lines[0].replace(' ', "  "); // correct, with different spacing
     let mut wrong = lines[0].clone();
     let pos = wrong.len() - 12;

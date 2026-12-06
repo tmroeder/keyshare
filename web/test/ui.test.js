@@ -62,7 +62,7 @@ const body = (f, n) => lines(f).find((l) => l.trim().startsWith(n + " ")).trim()
   await p.type("#hdr", "KEYSHARE-2 SHARE ID=CSJ4 garbled");
   check(p.$("#msg").className.includes("bad") && p.text().includes("doesn't match"), "garbled header rejected");
   await p.type("#hdr", hdr("vault.share4.txt").toLowerCase());
-  check(p.text().includes("Line 1") && p.doc.querySelectorAll(".linemap i").length === 4, "typing screen with 4-line map");
+  check(p.text().includes("Line 1") && p.doc.querySelectorAll(".linemap i").length === 5, "typing screen with 5-line map");
   await p.click("#skip");
   check(p.text().includes("Skipped line 1") && p.text().includes("Line 2"), "skip moves on");
   const l2 = body("vault.share4.txt", 2);
@@ -110,7 +110,7 @@ const body = (f, n) => lines(f).find((l) => l.trim().startsWith(n + " ")).trim()
   await p.click("#go");
   await p.click("#c-type");
   await p.type("#hdr", hdr("vault.share3.txt"));
-  for (let i = 0; i < 3; i++) await p.click("#skip");
+  for (let i = 0; i < 4; i++) await p.click("#skip");
   check(p.text().includes("can't be recovered") && p.text().includes("different share"), "unreadable share: asks for another");
   for (const f of ["vault.share1.txt", "vault.share2.txt", "vault.share4.txt"]) { await p.file("share", f); await p.click("#go"); }
   await p.click("#c-type");

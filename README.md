@@ -75,7 +75,7 @@ KEYSHARE-2 SHARE ID=YBTN-AX2W X=2 N=5 T=3 BYTES=34 LINES=2+2 CHECK=2ZSG
   character makes that line count as missing, and a line can't be confused
   with another line or another file's line.
 * **Parity lines.** `LINES=K+P` means blocks of K data lines plus P parity
-  lines (default 14% of K, at least 2; set with `--parity`). Any K readable
+  lines (default 25% of K, at least 3; set with `--parity`). Any K readable
   lines of a block rebuild the block. The header is printed at the top and
   the bottom of the page.
 * **Incremental typing.** `keyshare type` checks every line as you enter

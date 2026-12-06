@@ -43,9 +43,9 @@ pub const CHARACTERS: &str =
 /// Bytes per line.
 pub const LINE_BYTES: usize = 20;
 /// Default parity overhead, in percent of the data lines.
-pub const DEFAULT_PARITY_PERCENT: u32 = 14;
+pub const DEFAULT_PARITY_PERCENT: u32 = 25;
 /// Every block gets at least this many parity lines.
-pub const MIN_PARITY_LINES: usize = 2;
+pub const MIN_PARITY_LINES: usize = 3;
 /// Largest allowed parity percentage.
 pub const MAX_PARITY_PERCENT: u32 = 400;
 const MAX_BLOCK_LINES: usize = 255;
@@ -558,7 +558,7 @@ mod tests {
         let h = header(34, 14);
         assert_eq!(
             (h.data_lines(), h.block_data, h.block_parity, h.blocks()),
-            (2, 2, 2, 1)
+            (2, 2, 3, 1)
         );
         let h = header(20 * 223, 14);
         assert_eq!((h.block_data, h.block_parity, h.blocks()), (223, 32, 1));
@@ -757,14 +757,14 @@ mod tests {
 
     #[test]
     fn collector_reports_impossible() {
-        let h = header(40, 0); // 2 data, 2 parity
+        let h = header(40, 0); // 2 data, 3 parity (the minimum)
         let mut c = Collector::new(h);
-        for i in 0..2 {
+        for i in 0..3 {
             c.skip(i);
         }
-        assert_eq!(c.next(), Next::Line(2));
+        assert_eq!(c.next(), Next::Line(3));
         // With one line left and two needed, there's no point asking for it.
-        c.skip(2);
+        c.skip(3);
         assert_eq!(
             c.next(),
             Next::Impossible {
