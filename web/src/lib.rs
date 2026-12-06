@@ -18,6 +18,44 @@ use sha2::{Digest, Sha512};
 use std::cell::RefCell;
 use zeroize::{Zeroize, Zeroizing};
 
+/// The default allocator, but every block is wiped before it is freed, so the
+/// copies left behind when buffers grow or are dropped (including inside
+/// `keyshare-core`, which can't use `zeroize`) don't stay in the page's
+/// memory. `realloc` is the trait's default (allocate, copy, free), so a
+/// buffer that moves is wiped at its old place too.
+#[cfg(target_arch = "wasm32")]
+mod wiping {
+    use std::alloc::{GlobalAlloc, Layout, System};
+
+    struct WipingAlloc;
+
+    // SAFETY: allocation is delegated to `System`; `dealloc` only writes
+    // zeros to the block it is given before passing it to `System`.
+    unsafe impl GlobalAlloc for WipingAlloc {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: the caller's guarantees are passed on.
+            unsafe { System.alloc(layout) }
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: the caller's guarantees are passed on.
+            unsafe { System.alloc_zeroed(layout) }
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            // SAFETY: `ptr` is a live block of `layout.size()` bytes that we
+            // allocated; `zeroize` uses volatile stores, which aren't removed.
+            unsafe {
+                zeroize::Zeroize::zeroize(std::slice::from_raw_parts_mut(ptr, layout.size()));
+                System.dealloc(ptr, layout)
+            }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOC: WipingAlloc = WipingAlloc;
+}
+
 /// AES-256, HMAC-SHA512 and SHA-512 from RustCrypto.
 pub struct Crypto;
 

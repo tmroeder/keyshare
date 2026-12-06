@@ -127,6 +127,9 @@ The Rust tool writes only the new format.
 ## Building
 
 Dependencies are RustCrypto only (`aes`, `hmac`, `sha2`, `zeroize`).
+The program and the recovery page wipe every heap buffer when it is freed
+(a wiping global allocator), so keys, shares, typed lines and plaintext
+aren't left behind in memory that was released or moved.
 Randomness comes from `/dev/urandom`, so keyshare builds on Unix-like systems
 (Linux, macOS, the BSDs). CTR mode, GF(2^8), Shamir, Reed–Solomon,
 Berlekamp–Welch, base32/base64, the Go gob reader and argument parsing are
