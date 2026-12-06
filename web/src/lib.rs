@@ -125,9 +125,23 @@ fn fec_error(e: &fec::Error) -> String {
     }
 }
 
+/// Stores a page: a page handle (header in `info`), or -1 and an error in
+/// `info` if it is a share page holding a different share from the one its
+/// header names (`X=`; XOR shares carry no number).
 fn store_page(s: &mut State, header: text::Header, payload: Vec<u8>) -> i32 {
+    let payload = Zeroizing::new(payload);
+    if header.share
+        && let [sharing::THRESHOLD, x, ..] = payload[..]
+        && x != header.x
+    {
+        s.info = error_json(&format!(
+            "the page says it is share {}, but the share inside it is share {x}",
+            header.x
+        ));
+        return -1;
+    }
     s.info = header_json(&header);
-    s.pages.push(Some(Page { header, payload: Zeroizing::new(payload) }));
+    s.pages.push(Some(Page { header, payload }));
     (s.pages.len() - 1) as i32
 }
 
@@ -472,4 +486,48 @@ pub unsafe extern "C" fn recover(ciphertext: i32, ptr: *const u8, len: usize) ->
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A share page's text: `payload` under a header naming share `x`.
+    fn page(x: u8, payload: &[u8]) -> Vec<u8> {
+        let h = text::Header {
+            share: true,
+            x,
+            n: 3,
+            t: 2,
+            id: vec![1, 2, 3, 4, 5],
+            bytes: payload.len(),
+            k: 4,
+            p: 2,
+        };
+        let (bytes, lens) = text::encode(&Crypto, &h, payload).expect("encodes");
+        let mut out = Vec::new();
+        let mut start = 0;
+        for l in lens {
+            out.extend_from_slice(&bytes[start..start + l]);
+            out.push(b'\n');
+            start += l;
+        }
+        out
+    }
+
+    fn info() -> String {
+        with(|s| s.info.clone())
+    }
+
+    #[test]
+    fn share_page_must_hold_the_share_its_header_names() {
+        let share1 = [sharing::THRESHOLD, 1, 9, 8, 7, 6];
+        let good = page(1, &share1);
+        // SAFETY: the pointer and length are those of `good`.
+        assert!(unsafe { read_file(good.as_ptr(), good.len()) } >= 0, "{}", info());
+        let bad = page(2, &share1);
+        // SAFETY: the pointer and length are those of `bad`.
+        assert_eq!(unsafe { read_file(bad.as_ptr(), bad.len()) }, -1);
+        assert!(info().contains("says it is share 2, but the share inside it is share 1"), "{}", info());
+    }
 }

@@ -518,6 +518,30 @@ fn recover_wizard_finds_a_bad_share() {
     assert_eq!(std::fs::read(&out).unwrap(), s.plaintext);
 }
 
+/// A share page whose header names a different share from the one inside it
+/// is refused by name, rather than failing later as a duplicate share.
+#[test]
+fn share_whose_header_names_another_share_is_refused() {
+    use keyshare::armor;
+    let s = Setup::new(100, &["--shares", "3", "--threshold", "2"]);
+    let one = armor::decode(&read(&s.share(1))).unwrap();
+    let two = armor::decode(&read(&s.share(2))).unwrap();
+    // Share 1's payload under share 2's header.
+    let forged = s.dir.path("forged.txt");
+    std::fs::write(&forged, armor::encode(&two.header, &one.payload)).unwrap();
+    let (code, err) = s.decrypt(&s.ct(), &[s.share(1), forged.clone()], &[]);
+    assert_ne!(code, 0, "{err}");
+    assert!(err.contains("says it is share 2, but the share inside it is share 1"), "{err}");
+
+    // The guided recovery says so too, and lets the user go on.
+    let out = s.dir.path("recovered");
+    let input = [String::new(), s.share(1), String::new(), forged, s.share(3), s.ct()].join("\n") + "\n";
+    let (code, stdout, err) = run(&["recover", "--plain", &out], &input);
+    assert!(stdout.contains("says it is share 2, but the share inside it is share 1"), "{stdout}{err}");
+    assert_eq!(code, 0, "{stdout}{err}");
+    assert_eq!(std::fs::read(&out).unwrap(), s.plaintext);
+}
+
 #[test]
 fn recover_wizard_rejects_wrong_pages() {
     let s = Setup::new(100, &["--shares", "3", "--threshold", "2"]);

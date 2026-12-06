@@ -424,9 +424,12 @@ fn decrypt(args: &[String], io: &mut Io) -> Result<i32> {
     for p in share_paths {
         match load(p)? {
             Loaded::Armored(d) => {
-                let Kind::Share { t, .. } = d.header.kind else {
+                let Kind::Share { x, t, .. } = d.header.kind else {
                     return Err(Error::Invalid(format!("{p} is a ciphertext, not a share")));
                 };
+                if let Some(m) = sharing::number_mismatch(x, &d.payload) {
+                    return Err(Error::Invalid(format!("{p}: {m}")));
+                }
                 if let Some(id) = ct_id
                     && d.header.id != id
                 {

@@ -75,6 +75,17 @@ impl Share {
     }
 }
 
+/// Why a share page can't be used, if the share inside it is not the one its
+/// header names (`X=`). XOR shares carry no number, so any header fits them.
+pub fn number_mismatch(header_x: u8, payload: &[u8]) -> Option<String> {
+    match payload {
+        [THRESHOLD, x, ..] if *x != header_x => Some(format!(
+            "the page says it is share {header_x}, but the share inside it is share {x}"
+        )),
+        _ => None,
+    }
+}
+
 /// Wraps the core's shares.
 fn wrap(shares: Vec<Vec<u8>>) -> Vec<Share> {
     shares

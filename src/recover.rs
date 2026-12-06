@@ -173,6 +173,10 @@ impl Session {
                             writeln!(io.stdout, "  {} {why}", st.cross())?;
                             continue;
                         }
+                        if let Some(why) = number_mismatch(&d.header, &d.payload) {
+                            writeln!(io.stdout, "  {} {why}", st.cross())?;
+                            continue;
+                        }
                         if let Some(m) = describe_report(&path, &d.report) {
                             writeln!(io.stdout, "  {}", st.dim(&m))?;
                         }
@@ -208,8 +212,12 @@ impl Session {
                     // Remember the page's set only once it is complete: a page
                     // given up on must not pin the session to its set.
                     if let Some((payload, _)) = type_lines(io, st, &h)? {
-                        self.remember(&h);
-                        return Ok((h, payload));
+                        if let Some(why) = number_mismatch(&h, &payload) {
+                            writeln!(io.stdout, "\n  {} {why}", st.cross())?;
+                        } else {
+                            self.remember(&h);
+                            return Ok((h, payload));
+                        }
                     }
                     writeln!(
                         io.stdout,
@@ -219,6 +227,14 @@ impl Session {
             }
         }
     }
+}
+
+/// Why a share page can't be used because the share inside it is not the one
+/// its header names, if so.
+fn number_mismatch(h: &Header, payload: &[u8]) -> Option<String> {
+    let Kind::Share { x, .. } = h.kind else { return None };
+    let m = sharing::number_mismatch(x, payload)?;
+    Some(format!("That page can't be used: {m}. Please use a different share."))
 }
 
 /// A row of marks, one per line: read, skipped, or not yet asked.
