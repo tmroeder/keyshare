@@ -70,8 +70,9 @@ They state what the Rust core does, in terms of the translated functions
 themselves: `split_shamir`, `split_xor` and `combine` (secret sharing),
 `fec::encode` and `fec::decode` (the printed format's line code),
 `text::encode` and `text::decode` (the printed format: header line, base32
-lines with numbers and checksums), and `container::seal` and
-`container::open` (the encrypted file):
+lines with numbers, checksums and spare characters), `text::rebuild_line`
+(the code within each line), and `container::seal` and `container::open`
+(the encrypted file):
 
 | Theorem | Says |
 |---|---|
@@ -87,22 +88,27 @@ lines with numbers and checksums), and `container::seal` and
 | `pipeline` | seal, split the key material, combine any `t` shares, open: the plaintext |
 | `header_round_trip` | a rendered header line parses back to the same header |
 | `text_round_trip` | from any lines of a printed file (any order, repeats, empty and `#` lines allowed) that keep a header line and, in each block, as many numbered lines as data lines, `text::decode` returns the header and the payload |
+| `typos_in_a_line` | a line typed with at most (spare symbols typed)/2 wrong symbols (pairs of characters) is rebuilt, if at all, to its original bytes and checksum |
 
 The file ends with a check that fails the build if any of these theorems
 depends on `sorry` or on an axiom beyond Lean's standard three and the
-GF(2^8) `native_decide` checks. The proofs behind them are in
+GF(2^8) and GF(2^10) `native_decide` checks. The proofs behind them are in
 `CodeProofs/Split.lean` (the share layout), `CodeProofs/Combine.lean`
 (header and length checks, duplicate points, the fast path, and
 Berlekamp–Welch decoding), `CodeProofs/Fec.lean` (the line code: block
 layout, encoding as a pure model, decoding with erasures and with wrong
 lines), `CodeProofs/Container.lean` (key derivation, counter mode, layout,
 tag check), `CodeProofs/Text.lean` (base32, decimal numbers, words,
-numbered lines), `CodeProofs/TextHeader.lean` (the header line),
+numbered lines), `CodeProofs/TextLine.lean` (printing and reading a
+numbered line), `CodeProofs/TextTypo.lean` (typos within a line),
+`CodeProofs/GF10.lean`, `Field10.lean`, `Poly10.lean` and `LineCode.lean`
+(GF(2^10) and the code within each line), `CodeProofs/TextHeader.lean` (the
+header line),
 `CodeProofs/TextFile.lean` (collecting lines, printing a file),
 `CodeProofs/TextDecode.lean` (reading a file), and `CodeProofs/Top.lean`.
 
 What is still trusted outside Lean: Aeneas/Charon and rustc, `native_decide`
-for the GF(2^8) tables, that AES-256, HMAC-SHA512 and SHA-512 return 16, 64
+for the GF(2^8) and GF(2^10) tables, that AES-256, HMAC-SHA512 and SHA-512 return 16, 64
 and 64 bytes (and the cryptographic strength of AES and HMAC), and the thin
 unproved layer in `../src`: reading `/dev/urandom`, file I/O, splitting a
 file into lines, the `#` instruction comments, the command line, and reading

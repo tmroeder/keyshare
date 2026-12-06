@@ -75,13 +75,13 @@ theorem headerL_take10 (h : keyshare_core.text.Header) (c : Nat) : (headerL h c)
   · rw [toksC_share h c hsh]; simp [joinSp, kwKS, KS]
 
 theorem not_header_line (l : List U8) (hl : l = [] ∨ l.head? = some 35#u8 ∨
-    ∃ T i line c, l = lineL T i line c) :
+    ∃ T i line c sp, l = lineL T i line c sp) :
     ∀ c, l.head? = some c → c.val < 97 ∧ c ≠ 75#u8 := by
   intro c hc
-  rcases hl with rfl | h35 | ⟨T, i, line, cc, rfl⟩
+  rcases hl with rfl | h35 | ⟨T, i, line, cc, sp, rfl⟩
   · simp at hc
   · rw [h35] at hc; injection hc with e; subst e; simp
-  · exact lineL_head T i line cc c hc
+  · exact lineL_head T i line cc sp c hc
 
 theorem find_loop_spec (hh : HashOk inst hash) (h : keyshare_core.text.Header)
     (hv : keyshare_core.text.header_valid h = ok true)
@@ -135,11 +135,11 @@ theorem find_loop_spec (hh : HashOk inst hash) (h : keyshare_core.text.Header)
     · have hnot : ∀ c, (alloc.vec.Vec.deref line).val.head? = some c → c.val < 97 ∧ c ≠ 75#u8 := by
         rw [deref_val_any]
         apply not_header_line
-        rcases hin with h0 | h35 | hH | ⟨i, _, iu, cc', _, _, _, hr⟩
+        rcases hin with h0 | h35 | hH | ⟨i, _, iu, cc', sp', _, _, _, _, _, hr⟩
         · exact Or.inl h0
         · exact Or.inr (Or.inl h35)
         · exact absurd hH hHL
-        · exact Or.inr (Or.inr ⟨_, _, _, _, hr⟩)
+        · exact Or.inr (Or.inr ⟨_, _, _, _, _, hr⟩)
       step with is_header_line_false (alloc.vec.Vec.deref line) hnot as ⟨b, hb'⟩
       subst hb'
       simp only [Bool.false_eq_true, ite_false]
@@ -217,9 +217,10 @@ round trip below accepts. -/
 and not a header line. -/
 def isNum (l : List U8) : Bool := !l.isEmpty && l.head? != some 35#u8 && l.take 10 != KS
 
-theorem lineL_isNum (T i : Nat) (line : List U8) (c : Nat) : isNum (lineL T i line c) = true := by
-  have hne := lineL_ne_nil T i line c
-  have hh := lineL_head2 T i line c
+theorem lineL_isNum (T i : Nat) (line : List U8) (c : Nat) (sp : List U8) :
+    isNum (lineL T i line c sp) = true := by
+  have hne := lineL_ne_nil T i line c sp
+  have hh := lineL_head2 T i line c sp
   obtain ⟨a, t, ht⟩ := List.exists_cons_of_ne_nil hne
   rw [ht] at hh ⊢
   have ha := hh a (by simp)
@@ -253,14 +254,14 @@ theorem is_numbered_spec (h : keyshare_core.text.Header) (E HL : List U8) (hHL :
     by_cases h35 : x = 35#u8
     · simp [h35, isNum, ht]
     · simp only [h35, ite_false]
-      rcases hin with h0 | hc | hH | ⟨i, _, iu, cc', _, _, _, hr⟩
+      rcases hin with h0 | hc | hH | ⟨i, _, iu, cc', sp', _, _, _, _, _, hr⟩
       · exact absurd h0 he
       · rw [ht] at hc; simp at hc; exact absurd hc h35
       · step with is_header_line_true line (by rw [hH, hHL]) as ⟨r, hr⟩
         subst hr
         simp [isNum, hH, hHL]
       · have hnot : ∀ c, line.val.head? = some c → c.val < 97 ∧ c ≠ 75#u8 :=
-          not_header_line line.val (Or.inr (Or.inr ⟨_, _, _, _, hr⟩))
+          not_header_line line.val (Or.inr (Or.inr ⟨_, _, _, _, _, hr⟩))
         step with is_header_line_false line hnot as ⟨r, hr'⟩
         subst hr'
         simp [hr, lineL_isNum]
@@ -505,9 +506,9 @@ theorem text_round_trip_proof (hh : KeyshareSpec.HashOk inst hash) (h : keyshare
     0#usize 0#usize 0#usize (by simp) (by simp) (by simp) as ⟨have_, hhave⟩
   have henough : dataLines h.bytes.val ≤ (input.filter isNum).length := by
     apply enough_numbered h.bytes.val h.k.val h.p.val hk (headerL h cc.val) (RL inst hash h lines.val)
-    · intro i j _ _ e
-      exact lineL_inj _ _ _ _ _ _ _ (by simp [KeyshareSpec.lineAt]) (by simp [KeyshareSpec.lineAt]) e
-    · intro i; exact lineL_isNum _ _ _ _
+    · intro i j hi hj e
+      exact rendered_inj inst hash h lines.val i j _ (hrend i hi) (e ▸ hrend j hj)
+    · intro i; exact lineL_isNum _ _ _ _ _
     · exact hkeep
   have hnotlt : ¬ have_ < need := by
     intro hlt

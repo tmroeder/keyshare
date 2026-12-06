@@ -344,4 +344,25 @@ a line of `out`. -/
 def OnlyLinesOf (out input : List (List U8)) : Prop :=
   ∀ l ∈ input, l = [] ∨ l.head? = some 35#u8 ∨ l ∈ out
 
+/-! ### Typos within a line -/
+
+/-- The 32 characters of the printed alphabet,
+`0123456789ABCDEFGHJKMNPQRSTVWXYZ`. -/
+def base32Alphabet : List U8 :=
+  [48#u8, 49#u8, 50#u8, 51#u8, 52#u8, 53#u8, 54#u8, 55#u8, 56#u8, 57#u8,
+   65#u8, 66#u8, 67#u8, 68#u8, 69#u8, 70#u8, 71#u8, 72#u8, 74#u8, 75#u8,
+   77#u8, 78#u8, 80#u8, 81#u8, 82#u8, 83#u8, 84#u8, 86#u8, 87#u8, 88#u8,
+   89#u8, 90#u8]
+
+/-- Consecutive pairs of characters: the symbols of the code within a printed
+line (an odd last character is dropped). -/
+def symbolPairs {α : Type} : List α → List (α × α)
+  | a :: b :: t => (a, b) :: symbolPairs t
+  | _ => []
+
+/-- How many symbols (pairs of characters) of `typed` differ from the symbols
+in the same places of `printed`. -/
+def symbolErrors (printed typed : List U8) : Nat :=
+  ((symbolPairs typed).zip (symbolPairs printed)).countP (fun q => q.1 != q.2)
+
 end KeyshareSpec

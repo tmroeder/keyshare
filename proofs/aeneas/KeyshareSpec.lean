@@ -9,12 +9,15 @@
   by Aeneas: `split_shamir`, `split_xor` and `combine` (secret sharing),
   `fec::encode` and `fec::decode` (the error-correcting line code of the
   printed format), `text::encode` and `text::decode` (the printed format
-  itself), and `container::seal` and `container::open` (the encrypted file).
+  itself), `text::rebuild_line` (the code within each printed line, which
+  corrects typos), and `container::seal` and `container::open` (the
+  encrypted file).
 
   The proofs live elsewhere (`CodeProofs/`); Lean checks that they prove
   exactly these statements. At the end, the build fails if any of these
   theorems depends on an unproved assumption (`sorry`) or on any axiom other
-  than Lean's three standard ones and the exhaustive GF(2^8) table checks.
+  than Lean's three standard ones and the exhaustive GF(2^8) and GF(2^10)
+  table checks.
 
   Hypotheses named `hfit` say that a size fits in a `usize` (`Fits`); they
   only rule out inputs bigger than 2^64 bytes.
@@ -25,7 +28,9 @@
     it faithfully).
   * Lean's kernel, and the compiled evaluation behind `native_decide`, used
     once per GF(2^8) law (associativity of multiplication, and so on) to
-    check it over all 256 or 65536 or 16777216 byte combinations.
+    check it over all 256 or 65536 or 16777216 byte combinations, and
+    likewise for the GF(2^10) laws and the extracted GF(2^10) `mul` and
+    `inv` over all 1024 or 1048576 pairs of elements.
   * `Usize.max` is 2^64 - 1: keyshare runs on 64-bit targets.
   * AES-256, HMAC-SHA512 and SHA-512 (RustCrypto): only that they return
     16, 64 and 64 bytes (`PrimitivesOk`, `HashOk`) for the theorems below;
@@ -39,6 +44,7 @@
     (`src/gocompat.rs`).
 -/
 import CodeProofs.Readable
+import CodeProofs.TextTypo
 import KeyshareSpec.Defs
 
 open Aeneas Aeneas.Std Result
@@ -177,7 +183,7 @@ theorem fec_round_trip (payload : Slice U8) (k p : Usize)
 /-- **Wrong lines never give a wrong payload.** If few enough of the lines
 read are wrong in each block, any payload `decode` returns is the original.
 
-(Wrong lines are ones whose 20-bit checksum matched by chance. Whether
+(Wrong lines are ones whose 30-bit checksum matched by chance. Whether
 `decode` succeeds in that case depends on Berlekamp–Welch finding the
 polynomial, which is tested but not proved.) -/
 theorem fec_corrupted (payload : Slice U8) (k p : Usize)
@@ -246,9 +252,9 @@ theorem pipeline {P : Type} (inst : keyshare_core.container.Primitives P) (p : P
 
 `text::encode inst hash h payload` prints a file: the header line (what the
 file holds, its id, the layout, and a 20-bit checksum), then the lines that
-`fec::encode` makes, each as its number, 32 base32 characters and a 4-character
-checksum of the header, the number and the line, with an empty line between
-blocks, then the header line again. `inst hash` supplies SHA-512 (RustCrypto,
+`fec::encode` makes, each as its number, 32 base32 characters, a 6-character
+(30-bit) checksum of the header, the number and the line, a `|` and 24 spare
+characters, with an empty line between blocks, then the header line again. `inst hash` supplies SHA-512 (RustCrypto,
 in `src/crypto.rs`); the theorems hold for any hash satisfying `HashOk`.
 -/
 
@@ -281,15 +287,37 @@ theorem text_round_trip {H : Type} (inst : keyshare_core.text.Hash H) (hash : H)
           ∃ d, res = .Ok d ∧ d.header = h ∧ d.fec.payload.val = payload.val ⦄ ⦄ :=
   KeyshareCode.Readable.text_round_trip inst hash hh h payload hv hpl hfit
 
+/-- **Typos within a line are corrected, never into a wrong line.**
+`line_chars` gives the 38 characters of line `index` (its 20 bytes in base32
+and its 30-bit checksum) and its 24 spare characters. Every two characters
+are a symbol of a Reed–Solomon code over GF(2^10). Type the first 38 to 62
+of these 62 characters, from the alphabet, with at most (spare symbols typed)
+/ 2 symbols wrong. If `rebuild_line` returns a line, it is the original
+bytes, with the line's checksum.
+
+(Whether it returns one depends on Berlekamp–Welch finding the polynomial,
+which is tested but not proved.) -/
+theorem typos_in_a_line {H : Type} (inst : keyshare_core.text.Hash H) (hash : H)
+    (hh : HashOk inst hash) (h : keyshare_core.text.Header)
+    (hv : keyshare_core.text.header_valid h = ok true) (index : Usize)
+    (line : Slice U8) (hl : line.length = 20) (printed : alloc.vec.Vec U8 × alloc.vec.Vec U8)
+    (hp : keyshare_core.text.line_chars inst hash h index line = ok printed)
+    (typed : Slice U8) (halpha : ∀ c ∈ typed.val, c ∈ base32Alphabet)
+    (herr : symbolErrors (printed.1.val ++ printed.2.val) typed.val ≤ (typed.length / 2 - 19) / 2)
+    (l : alloc.vec.Vec U8) (w : U32)
+    (hr : keyshare_core.text.rebuild_line typed = ok (some (l, w))) :
+    l.val = line.val ∧ keyshare_core.text.line_check inst hash h index line = ok w :=
+  KeyshareCode.typos_in_a_line_proof inst hash hh h hv index line hl printed hp typed halpha herr l w hr
+
 end KeyshareSpec
 
 /-! ## Axiom check
 
 Fails the build if a theorem above depends on `sorry` or on an axiom other
 than Lean's standard three (`propext`, `Classical.choice`, `Quot.sound`) and
-the `native_decide` checks over all bytes: the GF(2^8) laws (`GFCheck/`) and
-that the extracted `mul` and `inv` agree with the specification
-(`CodeProofs/GF.lean`). -/
+the `native_decide` checks over all bytes: the GF(2^8) and GF(2^10) laws
+(`GFCheck/`) and that the extracted `mul` and `inv` of each field agree with
+the specification (`CodeProofs/GF.lean`, `CodeProofs/GF10.lean`). -/
 
 open Lean Elab Command in
 elab "#assert_trusted " ids:ident* : command => do
@@ -303,17 +331,17 @@ elab "#assert_trusted " ids:ident* : command => do
       let fromGFCheck := match env.getModuleIdxFor? a with
         | some i =>
           let m := env.header.moduleNames[i.toNat]!
-          (`GFCheck).isPrefixOf m || m == `CodeProofs.GF
+          (`GFCheck).isPrefixOf m || m == `CodeProofs.GF || m == `CodeProofs.GF10
         | none => false
       let ok := a == ``propext || a == ``Classical.choice || a == ``Quot.sound ||
         (fromGFCheck && (a.toString.splitOn "._native.native_decide").length > 1)
       unless ok do
         throwError "{n} depends on the axiom {a}"
-    logInfo m!"{n}: {axs.size} axioms, all standard or GF(2^8) table checks"
+    logInfo m!"{n}: {axs.size} axioms, all standard or GF table checks"
 
 #assert_trusted KeyshareSpec.split_shamir_shape KeyshareSpec.shamir_round_trip
   KeyshareSpec.shamir_corrupted KeyshareSpec.shamir_secrecy KeyshareSpec.shamir_secrecy_rng
   KeyshareSpec.split_xor_shape KeyshareSpec.xor_round_trip KeyshareSpec.xor_secrecy
   KeyshareSpec.xor_secrecy_rng KeyshareSpec.fec_round_trip KeyshareSpec.fec_corrupted
   KeyshareSpec.container_round_trip KeyshareSpec.container_canonical KeyshareSpec.pipeline
-  KeyshareSpec.header_round_trip KeyshareSpec.text_round_trip
+  KeyshareSpec.header_round_trip KeyshareSpec.text_round_trip KeyshareSpec.typos_in_a_line

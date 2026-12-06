@@ -619,6 +619,109 @@ theorem decode20_enc20 (chars : Slice U8) (W : Nat) (hW : W < 2 ^ 20) (hc : char
   simp only [h4, Bool.false_eq_true, ite_false]
   exact dec20_loop_spec chars 0#u32 0#usize W hW hc (by simp) (by simp; omega)
 
+/-! ### The 30-bit line check characters -/
+
+/-- The 6 characters of a 30-bit value. -/
+def enc30L (W : Nat) : List U8 := (List.range 6).map (fun j => chr (W / 2 ^ (25 - 5 * j)))
+
+theorem enc30_loop_spec (v : U32) (out : alloc.vec.Vec U8) (j : U32) (hj : j.val ≤ 6)
+    (hout : out.val.length + (6 - j.val) ≤ Usize.max) :
+    keyshare_core.text.encode30_loop v out j ⦃ r =>
+      r.val = out.val ++ (List.range' j.val (6 - j.val)).map (fun j => chr (v.val / 2 ^ (25 - 5 * j))) ⦄ := by
+  unfold keyshare_core.text.encode30_loop
+  if h : j < 6#u32 then
+    simp only [h, ite_true]
+    have hj6 : j.val < 6 := by scalar_tac
+    step as ⟨i, hi⟩
+    step as ⟨i1, hi1, _⟩
+    step with UScalar.ShiftRight_spec v i1 (by simp; omega) as ⟨i2, hi2, _⟩
+    step as ⟨i3, hi3⟩
+    step as ⟨i4, hi4⟩
+    step with b32_char_spec i4 as ⟨c, hc⟩
+    step as ⟨out1, hout1⟩
+    step as ⟨j1, hj1⟩
+    step with enc30_loop_spec v out1 j1 (by omega) (by rw [hout1]; simp; omega) as ⟨r, hr⟩
+    rw [hr, hout1, hj1, show 6 - j.val = (6 - (j.val + 1)) + 1 by omega, List.range'_succ]
+    simp only [List.map_cons, List.append_assoc, List.cons_append, List.nil_append]
+    congr 2
+    have hi4v : i4.val = v.val / 2 ^ (25 - 5 * j.val) % 32 := by
+      rw [hi4]; simp only [UScalar.cast_val_eq]
+      have : i3.val = v.val / 2 ^ (25 - 5 * j.val) % 32 := by
+        rw [hi3]; simp only [UScalar.val_and, hi2, Nat.shiftRight_eq_div_pow, hi1, hi]
+        simp [and31]
+      rw [this]; simp; omega
+    rw [hc, chr, chr, hi4v, Nat.mod_mod]
+  else
+    simp only [h, ite_false, WP.spec_ok]
+    have : 6 - j.val = 0 := by scalar_tac
+    simp [this]
+termination_by 6 - j.val
+decreasing_by all_goals scalar_tac
+
+theorem encode30_spec (v : U32) : keyshare_core.text.encode30 v ⦃ r => r.val = enc30L v.val ⦄ := by
+  unfold keyshare_core.text.encode30
+  step with enc30_loop_spec v (alloc.vec.Vec.new U8) 0#u32 (by simp) (by simp; scalar_tac) as ⟨r, hr⟩
+  simpa [enc30L, List.range_eq_range'] using hr
+
+theorem dec30_loop_spec (chars : Slice U8) (v : U32) (j : Usize) (W : Nat) (hW : W < 2 ^ 30)
+    (hc : chars.val = enc30L W) (hj : j.val ≤ 6) (hv : v.val = W / 2 ^ (30 - 5 * j.val)) :
+    keyshare_core.text.decode30_loop chars v j ⦃ r => ∃ w : U32, r = some w ∧ w.val = W ⦄ := by
+  unfold keyshare_core.text.decode30_loop
+  if h : j < 6#usize then
+    simp only [h, ite_true]
+    have hj6 : j.val < 6 := by scalar_tac
+    have hjl : j.val < chars.length := by simp [Slice.length, hc, enc30L]; omega
+    step as ⟨c, hcv⟩
+    have hcc : c = chr (W / 2 ^ (25 - 5 * j.val) % 32) := by
+      rw [chr_mod, hcv]; simp [hc, enc30L]
+    rw [hcc]
+    step with b32_value_chr _ (Nat.mod_lt _ (by norm_num)) as ⟨o, x, ho, hx⟩
+    subst ho
+    simp only
+    have hvl : v.val < 2 ^ 25 := by
+      rw [hv]
+      have h1 : W / 2 ^ (30 - 5 * j.val) ≤ W / 2 ^ 5 :=
+        Nat.div_le_div_left (Nat.pow_le_pow_right (by norm_num) (by omega)) (by positivity)
+      have h2 : W / 2 ^ 5 < 2 ^ 25 := by
+        rw [Nat.div_lt_iff_lt_mul (by positivity)]; norm_num; omega
+      omega
+    step with UScalar.ShiftLeft_IScalar_spec v 5#i32 (UScalar.size .U32) (by simp) (by simp) rfl
+      as ⟨i2, hi2, _⟩
+    step as ⟨i3, hi3⟩
+    step as ⟨v1, hv1, _⟩
+    step as ⟨j1, hj1⟩
+    have hv1v : v1.val = W / 2 ^ (30 - 5 * j1.val) := by
+      have hcast : i3.val = x.val := by rw [hi3]; simp
+      rw [hv1]; simp only [UScalar.val_or, hi2, hcast, UScalar.size_UScalarTyU32, U32_size]
+      have hx32 : x.val < 2 ^ 5 := by rw [hx]; exact Nat.mod_lt _ (by norm_num)
+      rw [shl_or v.val x.val 5 32 hx32 (by omega), hv, hx, hj1,
+        show 30 - 5 * (j.val + 1) = 25 - 5 * j.val by omega,
+        show 30 - 5 * j.val = (25 - 5 * j.val) + 5 by omega]
+      exact digit_step' W (25 - 5 * j.val)
+    step with dec30_loop_spec chars v1 j1 W hW hc (by omega) hv1v as ⟨r, w, hr, hw⟩
+    exact ⟨w, hr, hw⟩
+  else
+    simp only [h, ite_false, WP.spec_ok]
+    have : j.val = 6 := by scalar_tac
+    exact ⟨v, rfl, by rw [hv, this]; simp⟩
+termination_by 6 - j.val
+decreasing_by all_goals scalar_tac
+
+/-- **Line check round trip.** -/
+theorem decode30_enc30 (chars : Slice U8) (W : Nat) (hW : W < 2 ^ 30) (hc : chars.val = enc30L W) :
+    keyshare_core.text.decode30 chars ⦃ r => ∃ w : U32, r = some w ∧ w.val = W ⦄ := by
+  unfold keyshare_core.text.decode30
+  have h6 : ¬ (Slice.len chars != 6#usize) = true := by
+    simp only [bne_iff_ne, ne_eq, Decidable.not_not]
+    apply UScalar.eq_of_val_eq; simp [Slice.length, hc, enc30L]
+  simp only [h6, Bool.false_eq_true, ite_false]
+  exact dec30_loop_spec chars 0#u32 0#usize W hW hc (by simp) (by simp; omega)
+
+theorem enc30L_length (W : Nat) : (enc30L W).length = 6 := by simp [enc30L]
+
+theorem enc30L_chr (W : Nat) : ∀ c ∈ enc30L W, ∃ d, c = chr d := by
+  intro c hc; simp only [enc30L, List.mem_map] at hc; obtain ⟨j, -, rfl⟩ := hc; exact ⟨_, rfl⟩
+
 /-! ### Decimal numbers -/
 
 /-- The character of a digit. -/
@@ -1048,9 +1151,54 @@ theorem check20_spec (hh : HashOk inst hash) (msg : Slice U8) :
     rw [hab]; simp only [UScalar.val_or]; exact Nat.or_lt_two_pow hA hB
   exact Nat.or_lt_two_pow hAB hC
 
+theorem check30_spec (hh : HashOk inst hash) (msg : Slice U8) :
+    keyshare_core.text.check30 inst hash msg ⦃ c => c.val < 2 ^ 30 ⦄ := by
+  unfold keyshare_core.text.check30
+  obtain ⟨d, hd, hdl⟩ := spec_ok (hh msg)
+  rw [hd, Aeneas.Std.bind_ok]
+  have h0 : 0 < d.length := by simp [hdl]
+  have h1 : 1 < d.length := by simp [hdl]
+  have h2 : 2 < d.length := by simp [hdl]
+  have h3 : 3 < d.length := by simp [hdl]
+  step as ⟨a, ha⟩
+  step as ⟨a1, ha1⟩
+  step with UScalar.ShiftLeft_IScalar_spec a1 22#i32 (UScalar.size .U32) (by simp) (by simp) rfl
+    as ⟨a2, ha2, _⟩
+  step as ⟨b, hb⟩
+  step as ⟨b1, hb1⟩
+  step with UScalar.ShiftLeft_IScalar_spec b1 14#i32 (UScalar.size .U32) (by simp) (by simp) rfl
+    as ⟨b2, hb2, _⟩
+  step as ⟨ab, hab, _⟩
+  step as ⟨c, hc⟩
+  step as ⟨c1, hc1⟩
+  step with UScalar.ShiftLeft_IScalar_spec c1 6#i32 (UScalar.size .U32) (by simp) (by simp) rfl
+    as ⟨c2, hc2, _⟩
+  step as ⟨abc, habc, _⟩
+  step as ⟨e, he⟩
+  step as ⟨e1, he1⟩
+  step with UScalar.ShiftRight_IScalar_spec e1 2#i32 (by simp) (by simp) as ⟨e2, he2, _⟩
+  simp only [WP.spec_ok, UScalar.val_or]
+  have ha1v : a1.val < 256 := by rw [ha1]; simp; have := a.hBounds; simp at this; omega
+  have hb1v : b1.val < 256 := by rw [hb1]; simp; have := b.hBounds; simp at this; omega
+  have hc1v : c1.val < 256 := by rw [hc1]; simp; have := c.hBounds; simp at this; omega
+  have he1v : e1.val < 256 := by rw [he1]; simp; have := e.hBounds; simp at this; omega
+  have hA : a2.val < 2 ^ 30 := by
+    rw [ha2]; simp [UScalar.size_UScalarTyU32, U32_size, Nat.shiftLeft_eq]; omega
+  have hB : b2.val < 2 ^ 30 := by
+    rw [hb2]; simp [UScalar.size_UScalarTyU32, U32_size, Nat.shiftLeft_eq]; omega
+  have hC : c2.val < 2 ^ 30 := by
+    rw [hc2]; simp [UScalar.size_UScalarTyU32, U32_size, Nat.shiftLeft_eq]; omega
+  have hE : e2.val < 2 ^ 30 := by
+    rw [he2]; simp [Nat.shiftRight_eq_div_pow]; omega
+  have hAB : ab.val < 2 ^ 30 := by
+    rw [hab]; simp only [UScalar.val_or]; exact Nat.or_lt_two_pow hA hB
+  have hABC : abc.val < 2 ^ 30 := by
+    rw [habc]; simp only [UScalar.val_or]; exact Nat.or_lt_two_pow hAB hC
+  exact Nat.or_lt_two_pow hABC hE
+
 theorem line_check_spec (hh : HashOk inst hash) (h : keyshare_core.text.Header) (index : Usize)
     (line : Slice U8) (hid : h.id.val.length ≤ 100) (hl : line.val.length ≤ 100) :
-    keyshare_core.text.line_check inst hash h index line ⦃ c => c.val < 2 ^ 20 ⦄ := by
+    keyshare_core.text.line_check inst hash h index line ⦃ c => c.val < 2 ^ 30 ⦄ := by
   unfold keyshare_core.text.line_check
   step as ⟨sl, hsl⟩
   step with t_from_bytes_spec as ⟨m0, hm0⟩
@@ -1091,7 +1239,7 @@ theorem line_check_spec (hh : HashOk inst hash) (h : keyshare_core.text.Header) 
   have : m5.val.length < Usize.max := by rw [hm5, hm4, hm3]; simp; scalar_tac
   step as ⟨m6, hm6⟩
   step with t_append_spec m6 line (by rw [hm6, hm5, hm4, hm3]; simp; scalar_tac) as ⟨m7, hm7⟩
-  step with check20_spec inst hash hh as ⟨c, hc⟩
+  step with check30_spec inst hash hh as ⟨c, hc⟩
   exact hc
 
 theorem pad_loop_spec (width : Usize) (out : alloc.vec.Vec U8) (i : Usize)
@@ -1119,93 +1267,6 @@ decreasing_by all_goals scalar_tac
 /-- The characters in groups of 4, each group preceded by a space. -/
 def grpL (cs : List U8) (j : Nat) : List U8 :=
   (List.range' j (cs.length - j)).flatMap (fun j => (if j % 4 = 0 then [32#u8] else []) ++ [cs.getD j 0#u8])
-
-theorem groups_loop_spec (out chars : alloc.vec.Vec U8) (j : Usize) (hj : j.val ≤ chars.val.length)
-    (ho : out.val.length + 2 * (chars.val.length - j.val) ≤ Usize.max) :
-    keyshare_core.text.render_line_loop1 out chars j ⦃ r => r.val = out.val ++ grpL chars.val j.val ⦄ := by
-  unfold keyshare_core.text.render_line_loop1
-  if h : j < alloc.vec.Vec.len chars then
-    simp only [h, ite_true]
-    have hjl : j.val < chars.val.length := by simp at h; scalar_tac
-    step as ⟨m, hm⟩
-    have hstep : (if m = 0#usize then alloc.vec.Vec.push out 32#u8 else ok out) ⦃ o1 =>
-        o1.val = out.val ++ (if j.val % 4 = 0 then [32#u8] else []) ⦄ := by
-      split
-      · rename_i hm0
-        have : j.val % 4 = 0 := by have := congrArg UScalar.val hm0; simp at this; omega
-        have : out.val.length < Usize.max := by omega
-        step as ⟨o1, ho1⟩
-        simp [ho1, *]
-      · rename_i hm0
-        have : j.val % 4 ≠ 0 := by intro h'; apply hm0; apply UScalar.eq_of_val_eq; simp; omega
-        simp [this]
-    step with hstep as ⟨o1, ho1⟩
-    step as ⟨c, hc⟩
-    have : o1.val.length < Usize.max := by rw [ho1]; split <;> simp <;> omega
-    step as ⟨o2, ho2⟩
-    step as ⟨j1, hj1⟩
-    step with groups_loop_spec o2 chars j1 (by omega) (by rw [ho2, ho1]; split <;> simp <;> omega)
-      as ⟨r, hr⟩
-    rw [hr, ho2, ho1, hj1]
-    unfold grpL
-    rw [show chars.val.length - j.val = (chars.val.length - (j.val + 1)) + 1 by omega, List.range'_succ,
-      List.flatMap_cons]
-    rw [hc, List.getD_eq_getElem _ _ hjl]
-    simp
-  else
-    simp only [h, ite_false, WP.spec_ok]
-    have : chars.val.length - j.val = 0 := by simp at h; scalar_tac
-    simp [grpL, this]
-termination_by chars.val.length - j.val
-decreasing_by all_goals scalar_tac
-
-/-- A rendered numbered line: padding, the number, the characters in groups,
-two spaces, the checksum characters. -/
-def lineL (total index : Nat) (line : List U8) (c : Nat) : List U8 :=
-  List.replicate ((decL total).length - (decL (index + 1)).length) 32#u8 ++ decL (index + 1) ++ [32#u8] ++
-    grpL (b32L line) 0 ++ [32#u8, 32#u8] ++ enc20L c
-
-theorem render_line_spec (hh : HashOk inst hash) (h : keyshare_core.text.Header) (index : Usize)
-    (line : Slice U8) (hk : 0 < h.k.val) (hkp : h.k.val + h.p.val ≤ 255)
-    (hsz : 256 * (h.bytes.val + 20) ≤ Usize.max)
-    (htot : KeyshareSpec.totalLines h.bytes.val h.k.val h.p.val < 10 ^ 11)
-    (hi : index.val < KeyshareSpec.totalLines h.bytes.val h.k.val h.p.val)
-    (hl : line.val.length = 20) (hid : h.id.val.length ≤ 100) :
-    keyshare_core.text.render_line inst hash h index line ⦃ r =>
-      ∃ c : U32, keyshare_core.text.line_check inst hash h index line = ok c ∧ c.val < 2 ^ 20 ∧
-        r.val = lineL (KeyshareSpec.totalLines h.bytes.val h.k.val h.p.val) index.val line.val c.val ⦄ := by
-  unfold keyshare_core.text.render_line
-  step with total_lines_spec h.bytes h.k h.p hsz hk (by omega) as ⟨tot, htotv⟩
-  step with decimal_spec tot (by rw [htotv]; omega) as ⟨v, hv⟩
-  step with UScalar.add_spec (x := index) (y := 1#usize) (by scalar_tac) as ⟨i1, hi1⟩
-  step with decimal_spec i1 (by rw [hi1]; simp; omega) as ⟨num, hnum⟩
-  have hnl : num.val.length ≤ 12 := by rw [hnum]; exact decL_length _ 12 (by norm_num) (by rw [hi1]; simp; omega)
-  have hvl : v.val.length ≤ 12 := by rw [hv]; exact decL_length _ 12 (by norm_num) (by rw [htotv]; omega)
-  step with pad_loop_spec (alloc.vec.Vec.len v) (alloc.vec.Vec.new U8) (alloc.vec.Vec.len num)
-    (by simp; scalar_tac) as ⟨o, ho⟩
-  step with t_append_spec o (alloc.vec.Vec.deref num) (by rw [ho]; simp [deref_val]; scalar_tac)
-    as ⟨o1, ho1⟩
-  have : o1.val.length < Usize.max := by rw [ho1, ho]; simp [deref_val]; scalar_tac
-  step as ⟨o2, ho2⟩
-  step with b32_encode_spec line (by rw [hl]; scalar_tac) as ⟨chars, hchars⟩
-  have hcl : chars.val.length = 32 := by rw [hchars]; exact b32L_length 4 line.val (by omega)
-  step with groups_loop_spec o2 chars 0#usize (by simp) (by
-    rw [ho2, ho1, ho]; simp [deref_val, hcl]; scalar_tac) as ⟨o3, ho3⟩
-  have hgl : (grpL chars.val 0).length = 40 := by
-    rw [hchars]; unfold grpL; rw [b32L_length 4 line.val (by omega)]
-    simp [List.length_flatMap]; decide
-  have : o3.val.length < Usize.max := by simp [ho3, hgl, ho2, ho1, ho, deref_val]; scalar_tac
-  step as ⟨o4, ho4⟩
-  have : o4.val.length < Usize.max := by simp [ho4, ho3, hgl, ho2, ho1, ho, deref_val]; scalar_tac
-  step as ⟨o5, ho5⟩
-  obtain ⟨c, hcr, hcv⟩ := spec_ok (line_check_spec inst hash hh h index line hid (by omega))
-  rw [hcr, Aeneas.Std.bind_ok]
-  step with encode20_spec c as ⟨e, he⟩
-  step with t_append_spec o5 (alloc.vec.Vec.deref e) (by
-    simp [ho5, ho4, ho3, hgl, ho2, ho1, ho, deref_val, he, enc20L]; scalar_tac)
-    as ⟨r, hr⟩
-  refine ⟨hcv, ?_⟩
-  simp [hr, ho5, ho4, ho3, ho2, ho1, ho, deref_val, he, hnum, hchars, lineL, hv, htotv, hi1]
 
 end
 
@@ -1304,65 +1365,6 @@ theorem grpL_step (cs : List U8) (j : Nat) (hj : j % 4 = 0) (hl : j + 4 ≤ cs.l
 
 theorem grpL_end (cs : List U8) (j : Nat) (h : cs.length ≤ j) : grpL cs j = [] := by
   simp [grpL, show cs.length - j = 0 by omega]
-
-theorem fold_grp (cs : List U8) (hl : cs.length = 32) (hg : ∀ c ∈ cs, good c) :
-    ∀ m k, k + m = 8 → 0 < m → ∀ (b : List U8) (l : List Nat),
-      ((cs.drop (4 * k)).take 4 ++ grpL cs (4 * k + 4)).foldl wstep (b, l, 0) =
-        (b ++ cs.drop (4 * k), l ++ List.replicate (m - 1) 4, 4) := by
-  intro m
-  induction m with
-  | zero => intro k _ h; omega
-  | succ m ih =>
-    intro k hk _ b l
-    have hgood : ∀ c ∈ (cs.drop (4 * k)).take 4, good c :=
-      fun c hc => hg c (List.mem_of_mem_drop (List.mem_of_mem_take hc))
-    have htl : ((cs.drop (4 * k)).take 4).length = 4 := by simp; omega
-    rw [List.foldl_append, fold_tok _ hgood, htl, Nat.zero_add]
-    by_cases hm : m = 0
-    · subst hm
-      have hk8 : k = 7 := by omega
-      subst hk8
-      rw [grpL_end cs (4 * 7 + 4) (by omega)]
-      simp only [List.foldl_nil, List.replicate_zero, List.append_nil]
-      rw [List.take_of_length_le (by simp; omega)]
-      simp
-    · rw [grpL_step cs (4 * k + 4) (by omega) (by omega), List.append_assoc, List.foldl_append, fold_sp]
-      simp only [show (4 : Nat) > 0 by norm_num, ite_true]
-      rw [show 4 * k + 4 = 4 * (k + 1) by ring, show 4 * (k + 1) + 4 = 4 * (k + 1) + 4 from rfl,
-        ih (k + 1) (by omega) (by omega)]
-      have hd : List.drop (4 * (k + 1)) cs = List.drop 4 (List.drop (4 * k) cs) := by
-        rw [List.drop_drop, show 4 * (k + 1) = 4 * k + 4 by ring]
-      rw [hd, List.append_assoc, List.take_append_drop]
-      simp only [List.append_assoc, List.singleton_append]
-      rw [show m + 1 - 1 = (m - 1) + 1 by omega, List.replicate_succ]
-
-/-- **The words of a rendered line**: the number, the 32 data characters in 8
-groups, and the 4 checksum characters. -/
-theorem wordsM_lineL (total index : Nat) (line : List U8) (c : Nat) (hl : line.length = 20) :
-    wordsM (lineL total index line c) =
-      (decL (index + 1) ++ b32L line ++ enc20L c, [(decL (index + 1)).length] ++ List.replicate 9 4) := by
-  have hcs : (b32L line).length = 32 := b32L_length 4 line (by omega)
-  have hgood : ∀ x ∈ b32L line, good x := by
-    intro x hx; obtain ⟨d, rfl⟩ := b32L_chr line x hx; exact chr_good d
-  have hgood2 : ∀ x ∈ enc20L c, good x := by
-    intro x hx; obtain ⟨d, rfl⟩ := enc20L_chr c x hx; exact chr_good d
-  have hnum : 0 < (decL (index + 1)).length := by
-    have := decL_ne_nil (index + 1); exact List.length_pos_iff.mpr this
-  unfold wordsM lineL
-  simp only [List.foldl_append, fold_sps, fold_tok _ (decL_good _), fold_sp]
-  simp only [List.nil_append, Nat.zero_add, hnum, ite_true]
-  have hg := fold_grp (b32L line) hcs hgood 8 0 (by norm_num) (by norm_num) (decL (index + 1))
-    [(decL (index + 1)).length]
-  simp only [Nat.mul_zero, List.drop_zero, Nat.zero_add] at hg
-  rw [grpL_step (b32L line) 0 (by norm_num) (by omega), List.append_assoc, List.foldl_append, fold_sp]
-  simp only [show ¬ (0 : Nat) > 0 by norm_num, ite_false, List.drop_zero, Nat.zero_add]
-  rw [hg]
-  have h32 : [32#u8, 32#u8] = [32#u8] ++ [32#u8] := rfl
-  rw [h32, List.foldl_append, fold_sp, fold_sp]
-  simp only [show (4 : Nat) > 0 by norm_num, ite_true, show ¬ (0 : Nat) > 0 by norm_num, ite_false]
-  rw [fold_tok _ hgood2]
-  have hc4 : (enc20L c).length = 4 := by simp [enc20L]
-  simp [hc4, List.replicate_succ]
 
 /-! ### Parsing a rendered line -/
 
@@ -1471,38 +1473,6 @@ theorem line_number_spec (ws : Slice U8) (lens : Slice Usize) (n : Nat) (rest : 
   refine ⟨⟨w, ho, hw⟩, ?_⟩
   rw [hi1, ← hev, he]
 
-theorem strip_loop_spec (ws : Slice U8) (chars : alloc.vec.Vec U8) (i : Usize)
-    (hi : i.val ≤ ws.val.length) (hc : chars.val.length + (ws.val.length - i.val) ≤ Usize.max) :
-    keyshare_core.text.strip_hyphens_loop ws chars i ⦃ r =>
-      r.val = chars.val ++ (ws.val.drop i.val).filter (fun c => c != 45#u8) ⦄ := by
-  unfold keyshare_core.text.strip_hyphens_loop
-  if h : i < Slice.len ws then
-    simp only [h, ite_true]
-    have hil : i.val < ws.val.length := by simp at h; scalar_tac
-    step as ⟨c, hcv⟩
-    have hdrop : ws.val.drop i.val = c :: ws.val.drop (i.val + 1) := by
-      rw [List.drop_eq_getElem_cons hil, hcv]
-    have hstep : (if c != 45#u8 then alloc.vec.Vec.push chars c else ok chars) ⦃ c1 =>
-        c1.val = chars.val ++ (if c != 45#u8 then [c] else []) ⦄ := by
-      split
-      · have : chars.val.length < Usize.max := by omega
-        step as ⟨c1, hc1⟩
-        rename_i hne
-        simp [hc1, hne]
-      · rename_i hne
-        simp [hne]
-    step with hstep as ⟨c1, hc1⟩
-    step as ⟨i3, hi3⟩
-    step with strip_loop_spec ws c1 i3 (by omega) (by rw [hc1]; split <;> simp <;> omega) as ⟨r, hr⟩
-    rw [hr, hc1, hi3, hdrop, List.filter_cons, List.append_assoc]
-    split <;> simp_all
-  else
-    simp only [h, ite_false, WP.spec_ok]
-    have : ws.val.length ≤ i.val := by simp at h; scalar_tac
-    simp [List.drop_eq_nil_of_le this]
-termination_by ws.val.length - i.val
-decreasing_by all_goals scalar_tac
-
 theorem slice_of_loop_spec (sl : Slice U8) (start len : Usize) (v : alloc.vec.Vec U8) (i : Usize)
     (hi : i.val ≤ len.val) (hb : start.val + len.val ≤ sl.val.length)
     (hv : v.val = (sl.val.drop start.val).take i.val) :
@@ -1536,76 +1506,5 @@ theorem good_no_hyphen (c : U8) (h : 48 ≤ c.val) : (c != 45#u8) = true := by
 theorem chr_ge48 (d : Nat) : 48 ≤ (chr d).val := by
   have := chr_props ⟨d % 32, Nat.mod_lt _ (by norm_num)⟩
   simp only [chr_mod] at this; exact this.2.2.2.2
-
-/-- **A rendered line parses back** to its number, its 20 bytes and its
-checksum. -/
-theorem parse_line_lineL (input : Slice U8) (total index : Nat) (line : List U8) (c : Nat)
-    (hl : line.length = 20) (hc : c < 2 ^ 20) (hidx : index + 1 < 10 ^ 12)
-    (hmax : index + 1 + 9 ≤ Usize.max) (hin : input.val = lineL total index line c)
-    (hsz : 2 * input.val.length + 2 ≤ Usize.max) :
-    keyshare_core.text.parse_line input ⦃ r => ∃ pl, r = some pl ∧
-      (∃ w : Usize, pl.number = some w ∧ w.val = index + 1) ∧ pl.line.val = line ∧ pl.check.val = c ⦄ := by
-  unfold keyshare_core.text.parse_line
-  have hwm := wordsM_lineL total index line c hl
-  rw [← hin] at hwm
-  step with words_spec input hsz as ⟨ws, lens, hws, hlens⟩
-  rw [hwm] at hws hlens
-  simp only at hws hlens
-  have hll : lens.val.length = 10 := by
-    have := congrArg List.length hlens; simp at this; omega
-  step as ⟨b, hb⟩
-  have hbf : b = false := by
-    have hne : lens.val ≠ [] := by intro h; rw [h] at hll; simp at hll
-    simpa [hne] using hb
-  simp only [hbf, Bool.false_eq_true, ite_false]
-  have hl0 : (lens.val.getD 0 0#usize).val = (decL (index + 1)).length := by
-    have := congrArg (fun l => l.getD 0 0) hlens
-    rw [List.getD_eq_getElem _ _ (by omega)]
-    rw [List.getD_eq_getElem _ _ (by simp; omega), List.getElem_map] at this
-    simpa using this
-  step with line_number_spec (alloc.vec.Vec.deref ws) (alloc.vec.Vec.deref lens) (index + 1)
-    (b32L line ++ enc20L c) (by rw [deref_val, hws, List.append_assoc]) (by rw [deref_val_any, hll]; omega)
-    (by rw [deref_val_any]; exact hl0) hidx hmax as ⟨num, skip, w, hw1, hw2, hskip⟩
-  have hgood : ∀ x ∈ b32L line ++ enc20L c, 48 ≤ x.val := by
-    intro x hx
-    rcases List.mem_append.mp hx with hx | hx
-    · obtain ⟨d, rfl⟩ := b32L_chr line x hx; exact chr_ge48 d
-    · obtain ⟨d, rfl⟩ := enc20L_chr c x hx; exact chr_ge48 d
-  have hcs : (b32L line).length = 32 := b32L_length 4 line (by omega)
-  have hel : (enc20L c).length = 4 := by simp [enc20L]
-  step with strip_loop_spec (alloc.vec.Vec.deref ws) (alloc.vec.Vec.new U8) skip
-    (by simp [deref_val, hws, hskip]) (by simp; scalar_tac) as ⟨chars, hchars⟩
-  have hcv : chars.val = b32L line ++ enc20L c := by
-    rw [hchars, deref_val, hws, hskip, List.append_assoc, List.drop_left' rfl]
-    simp only [alloc.vec.Vec.new, List.nil_append]
-    rw [List.filter_eq_self.mpr (fun x hx => good_no_hyphen x (hgood x hx))]
-    rfl
-  have h36 : ¬ (alloc.vec.Vec.len chars != 36#usize) = true := by
-    simp only [bne_iff_ne, ne_eq, Decidable.not_not]
-    apply UScalar.eq_of_val_eq; simp [hcv, hcs, hel]
-  -- The number is followed by 36 characters, so parse_line keeps it as the
-  -- number (the data-only reading applies only when 36 don't follow).
-  have hsk : skip > 0#usize := by
-    have : 0 < (decL (index + 1)).length := List.length_pos_iff.mpr (decL_ne_nil _)
-    scalar_tac
-  simp only [hsk, ite_true, h36, Bool.false_eq_true, ite_false]
-  simp only [bind_ok]
-  simp only [h36, Bool.false_eq_true, ite_false]
-  step with slice_of_loop_spec (alloc.vec.Vec.deref chars) 0#usize 32#usize (alloc.vec.Vec.new U8)
-    0#usize (by simp) (by simp [deref_val, hcv, hcs, hel]) (by simp) as ⟨body, hbody⟩
-  step with slice_of_loop_spec (alloc.vec.Vec.deref chars) 32#usize 4#usize (alloc.vec.Vec.new U8)
-    0#usize (by simp) (by simp [deref_val, hcv, hcs, hel]) (by simp) as ⟨tail, htail⟩
-  have hbv : body.val = b32L line := by
-    rw [hbody, deref_val, hcv]; simp [List.take_left' hcs]
-  have htv : tail.val = enc20L c := by
-    rw [htail, deref_val, hcv]; simp [List.drop_left' hcs, List.take_of_length_le, hel]
-  step with b32_decode_b32L (alloc.vec.Vec.deref body) line (by rw [deref_val, hbv]) (by omega)
-    (by scalar_tac) as ⟨o, l, ho, hl'⟩
-  subst ho
-  simp only
-  step with decode20_enc20 (alloc.vec.Vec.deref tail) c hc (by rw [deref_val, htv]) as ⟨o1, cc, ho1, hcc⟩
-  subst ho1
-  simp only [WP.spec_ok]
-  exact ⟨_, rfl, ⟨w, hw1, hw2⟩, hl', hcc⟩
 
 end KeyshareCode

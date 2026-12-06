@@ -16,7 +16,7 @@ def joinSp : List (List U8) → List U8
   | [] => []
   | t :: ts => t ++ ts.flatMap (fun u => 32#u8 :: u)
 
-def kwKS : List U8 := [75#u8, 69#u8, 89#u8, 83#u8, 72#u8, 65#u8, 82#u8, 69#u8, 45#u8, 50#u8]
+def kwKS : List U8 := [75#u8, 69#u8, 89#u8, 83#u8, 72#u8, 65#u8, 82#u8, 69#u8, 45#u8, 51#u8]
 def kwSHARE : List U8 := [83#u8, 72#u8, 65#u8, 82#u8, 69#u8]
 def kwCIPHER : List U8 := [67#u8, 73#u8, 80#u8, 72#u8, 69#u8, 82#u8, 84#u8, 69#u8, 88#u8, 84#u8]
 def kwID : List U8 := [73#u8, 68#u8, 61#u8]
