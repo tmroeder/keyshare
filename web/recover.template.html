@@ -115,6 +115,8 @@ class Engine {
     return r >= 0 ? r : r === -1 ? "malformed" : "mismatch";
   }
   skip(c, index) { this.x.collector_skip(c, index); }
+  dropCollector(c) { this.x.collector_drop(c); }
+  dropPage(p) { this.x.page_drop(p); }
   /** The next line to ask for, or "done", or { impossible }. */
   next(c) {
     const r = this.x.collector_next(c);
@@ -148,7 +150,7 @@ function describe(h) {
 
 // What has been entered so far, and what fits with it. No screens here.
 class Session {
-  constructor() { this.id = null; this.need = null; this.total = null; this.shares = []; this.ct = null; }
+  constructor() { this.id = null; this.need = null; this.total = null; this.shares = []; this.ct = null; this.ctHeader = null; }
   /** Why a page with header `h` can't be used where `want` is expected. */
   reject(want, h) {
     if (want === "share" && !h.share)
@@ -170,8 +172,17 @@ class Session {
     if (h.share) { this.need = h.t; this.total = h.n; }
   }
   add(page, h) {
-    if (h.share) this.shares.push({ x: h.x, page });
-    else this.ct = page;
+    if (h.share) this.shares.push({ x: h.x, page, h });
+    else { this.ct = page; this.ctHeader = h; }
+  }
+  /** Sets share `x` aside; the set is worked out again from the other pages. */
+  removeShare(x) {
+    const gone = this.shares.filter((s) => s.x === x);
+    this.shares = this.shares.filter((s) => s.x !== x);
+    this.id = null; this.need = null; this.total = null;
+    if (this.ctHeader) this.remember(this.ctHeader);
+    for (const s of this.shares) this.remember(s.h);
+    return gone.map((s) => s.page);
   }
   get enough() { return this.need !== null && this.shares.length >= this.need; }
   get canAddMore() { return this.total !== null && this.shares.length < this.total; }
@@ -212,8 +223,13 @@ function welcome() {
       <p>You can type the pages in, or open them if you have them as files.
       Every line is checked as you type it, so mistakes are caught straight away.
       If a line is smudged or unreadable, you can skip it: the pages have spare lines.</p>
-      <p class="muted">This page works without the internet and sends nothing anywhere.
-      Nothing is saved until the end, and only if everything checks out.</p>
+      ${HOSTED
+        ? `<div class="msg bad">This page is being shown by a web site, not opened from a file on this computer.
+           Whoever runs that site controls the page, and can see what you type and the file you recover.
+           For anything secret, save this page (or get <code>recover.html</code> from the program's site),
+           open the saved file from your computer, and recover there.</div>`
+        : `<p class="muted">Opened from a file, this page works without the internet and sends nothing anywhere.</p>`}
+      <p class="muted">Nothing is saved until the end, and only if everything checks out.</p>
       <div class="row"><button class="primary" id="go" autofocus>Begin</button></div>
     </div>`);
   $("#go").onclick = () => entry("share");
@@ -312,7 +328,9 @@ function typeHeader(want, note = "") {
     const why = S.reject(want, r.header);
     if (why) { $("#msg").className = "msg bad"; $("#msg").textContent = why; return; }
     const c = E.newCollector(line);
-    S.remember(c.header);
+    if (c.error) { $("#msg").className = "msg bad"; $("#msg").textContent = `That page can't be used: ${c.error}.`; return; }
+    // The set is remembered only once the page is complete, so a page given
+    // up on part way doesn't stop the right pages from being accepted.
     typeLines(want, c.c, c.header);
   };
   $("#hdr").onkeydown = (e) => { if (e.key === "Enter") go(); };
@@ -333,11 +351,15 @@ function typeLines(want, c, h, feedback = null) {
   if (n === "done") {
     const r = E.finish(c);
     if (r.error) return entry(want, `That page can't be read: ${r.error}.`);
+    const why = S.reject(want, r.header);
+    if (why) { E.dropPage(r.page); return entry(want, why); }
+    S.remember(r.header);
     S.add(r.page, r.header);
     return pageDone(r.header);
   }
   if (typeof n === "object") {
     const i = n.impossible;
+    E.dropCollector(c);
     return entry(want, `Lines ${i.first}–${i.last} of ${describe(h)} don't have enough readable lines (${i.have} of the ${i.need} needed), so that page can't be recovered. ${h.share ? "Please use a different share." : "Is there another copy of the ciphertext?"}`);
   }
   const left = E.needed(c);
@@ -355,6 +377,7 @@ function typeLines(want, c, h, feedback = null) {
       <div class="row">
         <button class="primary" id="ok">Save this line</button>
         <button id="skip">I can't read this line</button>
+        <button id="leave">Stop typing this page</button>
       </div>
     </div>`);
   const go = () => {
@@ -376,6 +399,10 @@ function typeLines(want, c, h, feedback = null) {
   $("#ln").onkeydown = (e) => { if (e.key === "Enter") go(); };
   $("#ok").onclick = go;
   $("#skip").onclick = () => { E.skip(c, n); typeLines(want, c, h, { kind: "", text: `Skipped line ${n + 1}.` }); };
+  $("#leave").onclick = () => {
+    E.dropCollector(c);
+    entry(want, `Stopped typing ${describe(h)}. Nothing from it was kept: you can start it again (to retype skipped lines), or use a different page.`);
+  };
 }
 
 function pageDone(h) {
@@ -410,11 +437,22 @@ function attempt() {
         ${more ? "With one or two more shares, the bad share can be found and set aside." : "All the shares have been used, so the file can't be recovered from these pages."}</p>
         <div class="row">${more ? `<button class="primary" id="more" autofocus>Add another share</button>` : ""}
         <button id="restart">Start over</button></div>
+        <p class="muted">If you know which share was copied wrongly, or comes from another set, set it aside and enter it again or use another:</p>
+        <div class="row">${S.shareNumbers().map((x) => `<button class="remove" data-x="${x}">Set aside share ${x}</button>`).join("")}</div>
       </div>`);
     if (more) $("#more").onclick = () => entry("share");
+    document.querySelectorAll("button.remove").forEach((b) => {
+      b.onclick = () => {
+        const x = Number(b.dataset.x);
+        for (const p of S.removeShare(x)) E.dropPage(p);
+        entry("share", `Share ${x} was set aside.`);
+      };
+    });
     $("#restart").onclick = () => location.reload();
     return;
   }
+  for (const s of S.shares) E.dropPage(s.page);
+  E.dropPage(S.ct);
   done(r.bytes, r.bad);
 }
 
@@ -477,6 +515,11 @@ function saveWithLink(bytes, filename) {
 // When this page is opened inside the claude.ai artifact viewer, saving goes
 // through the viewer (it blocks ordinary downloads). Opened from a local file,
 // there is no viewer, and the Save button uses an ordinary download.
+// Whether the page is being served by a web site (or shown inside a viewer
+// such as claude.ai's) rather than opened from a local file. The page's own
+// Content-Security-Policy can't protect it then: the site serves the page,
+// and the viewer receives whatever is saved through it.
+const HOSTED = location.protocol !== "file:" || !!(window.claude && typeof window.claude.use === "function");
 const HOST_EXTENSIONS = /\.(txt|json|md|csv|html|svg|pdf|zip|png|jpe?g|gif|webp|docx|xlsx|pptx|epub)$/i;
 const hostDownloads = (window.claude && typeof window.claude.use === "function")
   ? Promise.resolve(window.claude.use("downloads")).catch(() => null)

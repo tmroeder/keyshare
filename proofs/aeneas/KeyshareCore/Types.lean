@@ -119,7 +119,7 @@ structure text.ParsedLine where
   check : Std.U32
 
 /-- [keyshare_core::text::LineResult]
-    Source: 'core/src/text.rs', lines 757:0-764:1
+    Source: 'core/src/text.rs', lines 761:0-768:1
     Visibility: public -/
 @[discriminant isize]
 inductive text.LineResult where
@@ -128,7 +128,7 @@ inductive text.LineResult where
 | ChecksumMismatch : text.LineResult
 
 /-- [keyshare_core::text::Next]
-    Source: 'core/src/text.rs', lines 767:0-775:1
+    Source: 'core/src/text.rs', lines 771:0-779:1
     Visibility: public -/
 @[discriminant isize]
 inductive text.Next where
@@ -137,7 +137,7 @@ inductive text.Next where
 | Impossible : Std.Usize → Std.Usize → Std.Usize → text.Next
 
 /-- [keyshare_core::text::Collector]
-    Source: 'core/src/text.rs', lines 778:0-787:1
+    Source: 'core/src/text.rs', lines 782:0-791:1
     Visibility: public -/
 structure text.Collector where
   header : text.Header
@@ -146,23 +146,24 @@ structure text.Collector where
   unavailable : alloc.vec.Vec Bool
 
 /-- [keyshare_core::text::Error]
-    Source: 'core/src/text.rs', lines 952:0-959:1
+    Source: 'core/src/text.rs', lines 956:0-966:1
     Visibility: public -/
 @[discriminant isize]
 inductive text.Error where
 | NoHeader : Option text.HeaderError → text.Error
 | HeadersDisagree : text.Error
 | Fec : fec.Error → text.Error
+| TooFewLines : Std.Usize → Std.Usize → text.Error
 
 /-- [keyshare_core::text::Decoded]
-    Source: 'core/src/text.rs', lines 978:0-983:1
+    Source: 'core/src/text.rs', lines 985:0-990:1
     Visibility: public -/
 structure text.Decoded where
   header : text.Header
   fec : fec.Decoded
 
 /-- [keyshare_core::text::Found]
-    Source: 'core/src/text.rs', lines 1017:0-1021:1 -/
+    Source: 'core/src/text.rs', lines 1033:0-1037:1 -/
 structure text.Found where
   header : Option text.Header
   last_err : Option text.HeaderError

@@ -133,25 +133,67 @@ impl Args {
 }
 
 /// Writes a file with mode 0600, refusing to overwrite unless `force`.
+///
+/// The data always goes into a newly created file, so it is never written
+/// into an existing file (whose mode might be wider) or through a symlink.
+/// Without `force`, that is `path` itself, created exclusively (which also
+/// fails on an existing symlink). With `force`, it is a temporary file in the
+/// same directory, renamed over `path`: that replaces a symlink rather than
+/// following it. If writing fails, the partial file is removed.
 pub(crate) fn write_file(path: &str, data: &[u8], force: bool) -> Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).mode(0o600);
-    if force {
-        o.create(true).truncate(true);
-    } else {
-        o.create_new(true);
+    let target = Path::new(path);
+    if !force {
+        let f = create_new_0600(target).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                Error::Invalid(format!("{path} already exists (use --force to overwrite)"))
+            } else {
+                Error::Invalid(format!("{path}: {e}"))
+            }
+        })?;
+        return fill(f, target, data);
     }
-    let mut f = o.open(path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::AlreadyExists {
-            Error::Invalid(format!("{path} already exists (use --force to overwrite)"))
-        } else {
-            Error::Invalid(format!("{path}: {e}"))
+    let dir = match target.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    let name = target
+        .file_name()
+        .ok_or_else(|| Error::Invalid(format!("{path}: not a file name")))?
+        .to_string_lossy();
+    let mut attempt = 0u32;
+    let (tmp, f) = loop {
+        let tmp = dir.join(format!(".{name}.keyshare-{}-{attempt}.tmp", std::process::id()));
+        match create_new_0600(&tmp) {
+            Ok(f) => break (tmp, f),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 100 => attempt += 1,
+            Err(e) => return Err(Error::Invalid(format!("{}: {e}", tmp.display()))),
         }
-    })?;
-    f.write_all(data)?;
-    f.sync_all()?;
-    Ok(())
+    };
+    fill(f, &tmp, data)?;
+    std::fs::rename(&tmp, target).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        Error::Invalid(format!("{path}: {e}"))
+    })
+}
+
+fn create_new_0600(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
+/// Writes and syncs `data` to the new file `f` at `path`; removes the file if
+/// that fails, so no partial output is left behind.
+fn fill(mut f: std::fs::File, path: &Path, data: &[u8]) -> Result<()> {
+    let r = f.write_all(data).and_then(|()| f.sync_all());
+    drop(f);
+    r.map_err(|e| {
+        let _ = std::fs::remove_file(path);
+        Error::Invalid(format!("{}: {e}", path.display()))
+    })
 }
 
 fn read_file(path: &str) -> Result<Zeroizing<Vec<u8>>> {

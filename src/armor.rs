@@ -475,6 +475,9 @@ pub fn decode(text: &str) -> Result<Decoded> {
             None => Error::Format("no KEYSHARE-2 header line".into()),
         }),
         Err(core::Error::HeadersDisagree) => format_err("the two header lines disagree"),
+        Err(core::Error::TooFewLines { have, need }) => Err(Error::Unrecoverable(format!(
+            "the file has {have} readable numbered lines, but needs at least {need}"
+        ))),
         Err(core::Error::Fec(e)) => {
             let h = text_header(text).expect("decode found a header");
             Err(fec_error(&h, e))
@@ -769,5 +772,48 @@ mod tests {
                 need: 2
             }
         );
+    }
+
+    #[test]
+    fn lines_typed_without_numbers_starting_with_digits_are_read() {
+        // About 1% of lines start with a group of four digits. Typed without
+        // the line number, that group was once taken for the number.
+        let p = payload(20_000, 5);
+        let h = header(20_000, 14);
+        let text = encode(&h, &p);
+        let mut digit_first = 0;
+        let bare: String = text
+            .lines()
+            .map(|l| {
+                let t = l.trim_start();
+                if t.is_empty() || core::is_header_line(t.as_bytes()) || t.starts_with('#') {
+                    return format!("{l}\n");
+                }
+                let rest = t.split_once(' ').map(|(_, r)| r.trim_start()).unwrap_or(t);
+                if rest.split(' ').next().is_some_and(|g| g.bytes().all(|c| c.is_ascii_digit())) {
+                    digit_first += 1;
+                }
+                format!("{rest}\n")
+            })
+            .collect();
+        assert!(digit_first > 0, "the test payload has no digit-first line");
+        let d = decode(&bare).unwrap();
+        assert_eq!(&*d.payload, &p);
+        assert!(d.report.clean(), "{:?}", d.report);
+    }
+
+    #[test]
+    fn huge_claimed_payload_is_refused_without_allocating() {
+        // A valid header can be forged (its check is unkeyed). One claiming a
+        // gigabyte in blocks of 1 data and 254 parity lines must be refused
+        // at once, not allocate for 1.4e10 lines.
+        let mut h = header(1 << 30, 14);
+        h.block_data = 1;
+        h.block_parity = 254;
+        let line = h.render();
+        let text = format!("{line}\n{line}\n");
+        let start = std::time::Instant::now();
+        assert!(decode(&text).is_err());
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
     }
 }

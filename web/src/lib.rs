@@ -383,8 +383,21 @@ pub unsafe extern "C" fn read_file(ptr: *const u8, len: usize) -> i32 {
                     "the two KEYSHARE-2 lines in this file disagree".into()
                 }
                 text::Error::Fec(fe) => format!("too much of this page is damaged: {}", fec_error(&fe)),
+                text::Error::TooFewLines { have, need } => format!(
+                    "too much of this page is missing: it has {have} numbered lines and needs at least {need}"
+                ),
             });
             -1
+        }
+    })
+}
+
+/// Forgets a collector whose page is being abandoned.
+#[unsafe(no_mangle)]
+pub extern "C" fn collector_drop(c: i32) {
+    with(|s| {
+        if let Some(slot) = s.collectors.get_mut(c as usize) {
+            *slot = None;
         }
     })
 }

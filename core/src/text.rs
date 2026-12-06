@@ -725,14 +725,18 @@ fn slice_of(s: &[u8], start: usize, len: usize) -> Vec<u8> {
 
 /// Parses a numbered line: an optional number (digits, optionally followed by
 /// `:` or `.`), then 36 characters (32 for the bytes and 4 for the checksum),
-/// ignoring spaces and hyphens.
+/// ignoring spaces and hyphens. A first word of digits is the number only if
+/// 36 characters follow it; otherwise it is data, so a line typed without its
+/// number whose first group is all digits (`1234 ABCD ...`) still parses.
 pub fn parse_line(input: &[u8]) -> Option<ParsedLine> {
     let (ws, lens) = words(input);
     if lens.is_empty() {
         return None;
     }
-    let (number, skip) = line_number(&ws, &lens);
-    let chars = strip_hyphens(&ws, skip);
+    let (n0, skip) = line_number(&ws, &lens);
+    let after = strip_hyphens(&ws, skip);
+    let number = if skip > 0 && after.len() != 36 { None } else { n0 };
+    let chars = if skip > 0 && after.len() != 36 { strip_hyphens(&ws, 0) } else { after };
     if chars.len() != 36 {
         return None;
     }
@@ -956,6 +960,9 @@ pub enum Error {
     HeadersDisagree,
     /// The payload could not be recovered.
     Fec(fec::Error),
+    /// The file has `have` numbered lines, fewer than the `need` data lines
+    /// its header claims, so it can't be decoded.
+    TooFewLines { have: usize, need: usize },
 }
 
 /// Whether `line` starts with `KEYSHARE-2` (any case).
@@ -1002,6 +1009,15 @@ pub fn decode<H: Hash>(hash: &H, bytes: &[u8], lens: &[usize]) -> Result<Decoded
         Ok(h) => h,
         Err(e) => return Err(e),
     };
+    // The header's check is an unkeyed hash, so anyone can write a valid
+    // header that claims a huge payload. Refuse before allocating for it when
+    // the file has fewer lines than the payload's data lines: such a file
+    // could never be decoded anyway.
+    let need = fec::data_lines(h.bytes);
+    let have = numbered_lines(bytes, lens);
+    if have < need {
+        return Err(Error::TooFewLines { have, need });
+    }
     let mut c = collector(h);
     offer_all(hash, &mut c, bytes, lens);
     match finish(&c) {
@@ -1071,6 +1087,32 @@ pub fn find_header<H: Hash>(hash: &H, bytes: &[u8], lens: &[usize]) -> Result<He
         Some(h) => Ok(h),
         None => Err(Error::NoHeader(f.last_err)),
     }
+}
+
+/// Whether `offer_all` offers `line`: it is not empty, not a `#` line and not
+/// a header line.
+pub fn is_numbered(line: &[u8]) -> bool {
+    if line.is_empty() || line[0] == b'#' {
+        false
+    } else {
+        !is_header_line(line)
+    }
+}
+
+/// How many lines `offer_all` would offer (see `is_numbered`).
+pub fn numbered_lines(bytes: &[u8], lens: &[usize]) -> usize {
+    let mut n = 0;
+    let mut start = 0;
+    let mut j = 0;
+    while j < lens.len() {
+        let line = get_line(bytes, start, lens[j]);
+        if is_numbered(&line) {
+            n += 1;
+        }
+        start += lens[j];
+        j += 1;
+    }
+    n
 }
 
 /// Offers every numbered line, in order (empty lines, `#` lines and header

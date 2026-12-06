@@ -205,8 +205,10 @@ impl Session {
                         writeln!(io.stdout, "  {} {why}", st.cross())?;
                         continue;
                     }
-                    self.remember(&h);
+                    // Remember the page's set only once it is complete: a page
+                    // given up on must not pin the session to its set.
                     if let Some((payload, _)) = type_lines(io, st, &h)? {
+                        self.remember(&h);
                         return Ok((h, payload));
                     }
                     writeln!(

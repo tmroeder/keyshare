@@ -121,6 +121,44 @@ fn files_are_private_and_not_overwritten() {
     assert_ne!(read(&s.share(1)), before);
 }
 
+/// `--force` writes a new private file in place of an existing one: it neither
+/// keeps the old file's wider mode nor writes through a symlink.
+#[test]
+fn force_replaces_files_and_links_privately() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Setup::new(10, &["--shares", "2"]);
+    let shares = [s.share(1), s.share(2)];
+    let mode = |p: &str| std::fs::symlink_metadata(p).unwrap().permissions().mode() & 0o777;
+
+    let open = s.dir.path("open");
+    std::fs::write(&open, b"old").unwrap();
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let (code, _, err) = run(&["decrypt", "--force", "--out", &open, &s.ct(), &shares[0], &shares[1]], "");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(std::fs::read(&open).unwrap(), s.plaintext);
+    assert_eq!(mode(&open), 0o600);
+
+    let elsewhere = s.dir.path("elsewhere");
+    std::fs::write(&elsewhere, b"untouched").unwrap();
+    let link = s.dir.path("link");
+    std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+    let (code, _, err) = run(&["decrypt", "--out", &link, &s.ct(), &shares[0], &shares[1]], "");
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("already exists"), "{err}");
+    let (code, _, err) = run(&["decrypt", "--force", "--out", &link, &s.ct(), &shares[0], &shares[1]], "");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(std::fs::read(&elsewhere).unwrap(), b"untouched");
+    assert!(!std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read(&link).unwrap(), s.plaintext);
+    assert_eq!(mode(&link), 0o600);
+    let leftovers: Vec<_> = std::fs::read_dir(s.dir.path("."))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
 /// Lines lost to fading or tearing are rebuilt from the parity lines.
 #[test]
 fn random_line_loss_up_to_the_parity_is_repaired() {

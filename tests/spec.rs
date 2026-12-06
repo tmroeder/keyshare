@@ -32,8 +32,17 @@ fn decode_with_spec(out: &str, ct: &str, shares: &[String]) -> (bool, String) {
 #[test]
 fn spec_decoder_recovers_files() {
     if !python_ready() {
-        eprintln!("skipping: python3 with the cryptography package is not available");
-        return;
+        // Skipping silently once hid that this test never ran in CI, so a
+        // skip has to be asked for.
+        if std::env::var_os("KEYSHARE_SKIP_SPEC_DECODER").is_some() {
+            eprintln!("skipping: KEYSHARE_SKIP_SPEC_DECODER is set");
+            return;
+        }
+        panic!(
+            "python3 with the cryptography package is needed to check that SPEC.txt \
+             is enough to decode (pip install cryptography), or set \
+             KEYSHARE_SKIP_SPEC_DECODER=1 to skip this test"
+        );
     }
     for (size, args) in [
         (0usize, vec!["--shares", "3"]),

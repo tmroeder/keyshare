@@ -27,8 +27,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
 const check = (cond, what) => { console.log((cond ? "ok   " : "FAIL ") + what); if (!cond) fails++; };
 
-async function open(host) {
+async function open(host, url = "file:///recover.html") {
   const dom = new JSDOM(fs.readFileSync(page, "utf8"), {
+    url,
     runScripts: "dangerously",
     beforeParse(w) { if (host) w.claude = { use: async (name) => (name === "downloads" ? host : null) };
       w.WebAssembly = WebAssembly; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder;
@@ -132,12 +133,57 @@ const body = (f, n) => lines(f).find((l) => l.trim().startsWith(n + " ")).trim()
   await p.file("share", "vault.share5.txt");
   check(p.text().includes("Your file is recovered"), "recovered after adding a share");
 
+  // A page given up on part way doesn't pin the session to its set: start
+  // a share from another set, stop, and the right shares are still taken.
+  p = await open();
+  check(!p.text().includes("being shown by a web site"), "no hosting warning when opened from a file");
+  await p.click("#go");
+  await p.click("#c-type");
+  await p.type("#hdr", hdr("other.share1.txt"));
+  check(p.text().includes("Line 1") && p.$("#leave"), "typing screen offers a way out");
+  await p.click("#leave");
+  check(p.text().includes("Stopped typing"), "stopping a page is explained");
+  await p.file("share", "vault.share1.txt");
+  check(p.text().includes("Share 1 is complete"), "abandoned page from another set doesn't block the right one");
+  await p.click("#go");
+  // Skipped lines can be retyped by stopping and starting the page again.
+  await p.click("#c-type");
+  await p.type("#hdr", hdr("vault.share2.txt"));
+  await p.click("#skip");
+  await p.click("#leave");
+  await p.click("#c-type");
+  await p.type("#hdr", hdr("vault.share2.txt"));
+  check(p.text().includes("Line 1") && !p.text().includes("Skipped"), "a restarted page asks for its lines again");
+  for (const n of [1, 2]) await p.type("#ln", body("vault.share2.txt", n));
+  check(p.text().includes("Share 2 is complete"), "restarted page completes");
+
+  // A share can be set aside after a failed attempt.
+  p = await open();
+  await p.click("#go");
+  for (const f of ["vault.share1.txt", "vault.share2.txt", "vault.share3.txt"]) { await p.file("share", f); await p.click("#go"); }
+  const proto2 = p.w.eval("Engine.prototype");
+  const real2 = proto2.recover;
+  let calls2 = 0;
+  proto2.recover = function (...a) { return calls2++ === 0 ? { error: "the shares and the ciphertext don't fit together" } : real2.apply(this, a); };
+  await p.file("ciphertext", "vault.ciphertext.txt");
+  check(p.doc.querySelectorAll("button.remove").length === 3, "each share can be set aside");
+  p.doc.querySelector('button.remove[data-x="2"]').click();
+  await sleep(25);
+  check(p.text().includes("Share 2 was set aside") && p.text().includes("1 more"), "share set aside; one more needed");
+  await p.file("share", "vault.share5.txt");
+  check(p.text().includes("Your file is recovered"), "recovered after setting a share aside");
+
+  // Served by a web site, the page says what that means.
+  p = await open(null, "https://example.com/recover.html");
+  check(p.text().includes("being shown by a web site"), "hosting warning when served by a site");
+
   // Inside the claude.ai viewer, Save goes through the viewer's downloads
   // capability, with an allowed extension; a refusal is explained.
   const saves = [];
   let answer = "saved";
   const host = { save: async (r) => { saves.push(r); if (answer !== "saved") throw { code: answer }; return { status: "saved" }; } };
   p = await open(host);
+  check(p.text().includes("being shown by a web site"), "hosting warning inside the viewer");
   await p.click("#go");
   for (const f of ["vault.share1.txt", "vault.share2.txt", "vault.share3.txt"]) { await p.file("share", f); await p.click("#go"); }
   await p.file("ciphertext", "vault.ciphertext.txt");

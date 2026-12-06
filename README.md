@@ -26,8 +26,13 @@ skipped, and pages from the wrong set are caught at once.
 
 [`web/recover.html`](web/recover.html) does the same in any web browser,
 with nothing to install: download it (or write it with `keyshare
-recovery-page`) and open it. It runs keyshare's core code, compiled to
-WebAssembly, and its Content-Security-Policy forbids all network access.
+recovery-page`) and open the saved file. It runs keyshare's core code,
+compiled to WebAssembly, and its Content-Security-Policy forbids it from
+loading or sending anything over the network. That protection holds only for
+a copy opened from disk: a site that serves the page controls its bytes,
+CSP included, and when the page is shown inside the claude.ai artifact
+viewer, "Save" passes the recovered file to the viewer. The page warns when
+it isn't running from a local file.
 Keep a copy with the ciphertext. Rebuild it with `web/build.sh` after
 changing the core.
 
