@@ -60,26 +60,33 @@ created with mode 0600 and are never overwritten without `--force`.
 ## A printed share
 
 ```
-KEYSHARE-2 SHARE ID=YBTN-AX2W X=2 N=5 T=3 BYTES=34 LINES=2+2 CHECK=2ZSG
-1  0411 4HY3 Y2KC EPY3 C7YH HZ1V 5FGZ TKT7  T5C9
-2  GFXY Z70R CTCR 9PPX CYWM 32R0 0000 0000  FJ4V
-3  33PZ BV38 R7C4 2H7Z DNTT M4JD FMZ1 NME9  8MZ9
-4  K8A0 GDXK AZKG 5HF1 DCRZ 6SBP AVFY F7ME  321E
-KEYSHARE-2 SHARE ID=YBTN-AX2W X=2 N=5 T=3 BYTES=34 LINES=2+2 CHECK=2ZSG
+KEYSHARE-3 SHARE ID=1D16-KVTZ X=1 N=3 T=2 BYTES=34 LINES=2+3 CHECK=7T0K
+1  040P F66W 7RAX 6KF2 HXPD 0RB0 85TW WXZV  TTQH5B | TZN5 SSMD XG9E 92FV F2Z1 T7ZJ
+2  DABB ETHM 7ABH 20Z9 F9Q6 P480 0000 0000  7V4SN7 | 04GG 2QZA GE13 0RCH 6784 9XW4
+3  TWSD MR8H 6R64 NMFM F1MB Q0D0 REFM Z68G  HYV2TD | GB6X GETA 9S8Z 109D YH24 PWCQ
+4  QJJG N4ZS 6A78 H7ZZ HNN0 1WE0 GBN8 3VQB  JH61ZF | FV73 ZEY6 V9T2 2FVQ P1NM NP4M
+5  P1KG 0XTV 5RKZ RT6E FHJ0 DF7X B2YD 3DHG  R2EWPY | 4VPK CAZM VJ45 8J8Q NK4S 4XWN
+KEYSHARE-3 SHARE ID=1D16-KVTZ X=1 N=3 T=2 BYTES=34 LINES=2+3 CHECK=7T0K
 ```
 
 * **Alphabet.** Crockford base32: `0-9` and `A-Z` without `I L O U`. Case
   and spacing don't matter, `O` reads as `0`, and `I`/`L` read as `1`.
-* **Line checksums.** The last group on each line is a 20-bit checksum over
-  the file id, the line number and the line's data. A typo or a faded
-  character makes that line count as missing, and a line can't be confused
-  with another line or another file's line.
+* **Line checks.** The 6 characters before the `|` are a 30-bit check over
+  the file id, the line number and the line's data, so a line can't be
+  confused with another line or another file's line.
+* **Typos within a line.** The 24 characters after the `|` are spares: a
+  Reed–Solomon code over GF(2^10) (two characters per symbol) on the line's
+  38 characters. They are typed only when a line doesn't check out, and only
+  until it does: each typo costs about four. A line typed without typos
+  needs none of them. A line too damaged to fix counts as missing.
 * **Parity lines.** `LINES=K+P` means blocks of K data lines plus P parity
   lines (default 25% of K, at least 3; set with `--parity`). Any K readable
   lines of a block rebuild the block. The header is printed at the top and
   the bottom of the page.
 * **Incremental typing.** `keyshare type` checks every line as you enter
-  it. Press Enter to skip an unreadable line. It stops asking as soon as it
+  it, and asks for spare characters when it doesn't check out; the web page
+  checks it character by character and takes it as soon as it is right.
+  Press Enter to skip an unreadable line. It stops asking as soon as it
   can rebuild the file, and writes a clean copy.
 
 ## How it works
@@ -105,8 +112,8 @@ KEYSHARE-2 SHARE ID=YBTN-AX2W X=2 N=5 T=3 BYTES=34 LINES=2+2 CHECK=2ZSG
 * **Error correction on paper.** Byte column c of a block's lines is a
   Reed–Solomon codeword over GF(2^8): the data lines are the values of a
   polynomial of degree < K at x = 0..K−1, and the parity lines are its values
-  at x = K..K+P−1. Lines that fail their checksum are erasures. If a damaged
-  line passes its checksum by chance, Berlekamp–Welch corrects it when the
+  at x = K..K+P−1. Lines that fail their check are erasures. If a damaged
+  line passes its check by chance, Berlekamp–Welch corrects it when the
   block has spare lines.
 * **Error correction is not security.** Damage beyond what the parity can
   fix, and deliberate tampering, are caught by the MAC. No output is written

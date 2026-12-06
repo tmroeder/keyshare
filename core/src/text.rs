@@ -1,26 +1,32 @@
 //! The printed text format: header line, numbered lines, base32.
 //!
 //! ```text
-//! KEYSHARE-2 SHARE ID=7Q2M-K4XD X=3 N=5 T=3 BYTES=34 LINES=2+2 CHECK=R8VZ
-//!  1  0R4G 7HVX 2KQM 9A0B 1C2D 3E4F 5G6H 7J8K  QF2M
+//! KEYSHARE-3 SHARE ID=7Q2M-K4XD X=3 N=5 T=3 BYTES=34 LINES=2+3 CHECK=R8VZ
+//!  1  0R4G 7HVX 2KQM 9A0B 1C2D 3E4F 5G6H 7J8K  QF2M7X | AB12 CD34 EF56 GH78 JK90 MN12
 //! ...
-//! KEYSHARE-2 SHARE ID=7Q2M-K4XD X=3 N=5 T=3 BYTES=34 LINES=2+2 CHECK=R8VZ
+//! KEYSHARE-3 SHARE ID=7Q2M-K4XD X=3 N=5 T=3 BYTES=34 LINES=2+3 CHECK=R8VZ
 //! ```
 //!
 //! The header line is repeated after the last numbered line. `CHECK` is 20
-//! bits of SHA-512 over `"keyshare v2 header\0"` and the header without
+//! bits of SHA-512 over `"keyshare v3 header\0"` and the header without
 //! ` CHECK=...`. Each numbered line holds 20 bytes in Crockford base32 (8
-//! groups of 4 characters) and a 4-character checksum: 20 bits of SHA-512
-//! over `"keyshare v2 line\0"`, the file id, the kind (`'C', 0` or `'S', x`),
-//! the line index (4 bytes, big-endian) and the line's bytes.
+//! groups of 4 characters), a 6-character check, and after the `|`, 24 spare
+//! characters. The check is 30 bits of SHA-512 over `"keyshare v3 line\0"`,
+//! the file id, the kind (`'C', 0` or `'S', x`), the line index (4 bytes,
+//! big-endian) and the line's bytes. The spare characters are a Reed–Solomon
+//! code over the line's 38 other characters ([`crate::linecode`]): typing
+//! them corrects typos in the line, each typo costs four spare characters,
+//! and they are only needed when the line doesn't check out.
 //!
 //! Text is handled as lists of lines, each a list of ASCII bytes: the caller
 //! splits a file into lines (and trims them), and joins the lines it gets with
 //! newlines. Reading is forgiving: base32 is case-insensitive and reads `O` as
-//! `0` and `I`, `L` as `1`; hyphens and extra spaces in lines are ignored;
-//! header field names are case-insensitive. SHA-512 is the [`Hash`] primitive.
+//! `0` and `I`, `L` as `1`; hyphens, `|` and extra spaces in lines are
+//! ignored; header field names are case-insensitive. SHA-512 is the [`Hash`]
+//! primitive.
 
 use crate::fec;
+use crate::linecode;
 use alloc::vec::Vec;
 
 /// SHA-512.
@@ -175,6 +181,34 @@ pub fn decode20(chars: &[u8]) -> Option<u32> {
     Some(v)
 }
 
+/// A 30-bit value as 6 characters.
+pub fn encode30(v: u32) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut j: u32 = 0;
+    while j < 6 {
+        out.push(b32_char(((v >> (25 - 5 * j)) & 31) as u8));
+        j += 1;
+    }
+    out
+}
+
+/// 6 characters as a 30-bit value.
+pub fn decode30(chars: &[u8]) -> Option<u32> {
+    if chars.len() != 6 {
+        return None;
+    }
+    let mut v: u32 = 0;
+    let mut j = 0;
+    while j < 6 {
+        match b32_value(chars[j]) {
+            Some(d) => v = (v << 5) | d as u32,
+            None => return None,
+        }
+        j += 1;
+    }
+    Some(v)
+}
+
 /// The decimal digits of `n`.
 pub fn decimal(n: usize) -> Vec<u8> {
     let mut rev: Vec<u8> = Vec::new();
@@ -299,7 +333,7 @@ fn kind_word(h: &Header) -> Vec<u8> {
 
 /// The header without ` CHECK=...`.
 pub fn canonical(h: &Header) -> Vec<u8> {
-    let mut out = from_bytes(b"KEYSHARE-2 ");
+    let mut out = from_bytes(b"KEYSHARE-3 ");
     append(&mut out, &kind_word(h));
     append(&mut out, b" ID=");
     append(&mut out, &format_id(&h.id));
@@ -319,9 +353,15 @@ pub fn check20<H: Hash>(hash: &H, msg: &[u8]) -> u32 {
     ((d[0] as u32) << 12) | ((d[1] as u32) << 4) | ((d[2] as u32) >> 4)
 }
 
+/// 30 bits of SHA-512 of `msg`.
+pub fn check30<H: Hash>(hash: &H, msg: &[u8]) -> u32 {
+    let d = hash.sha512(msg);
+    ((d[0] as u32) << 22) | ((d[1] as u32) << 14) | ((d[2] as u32) << 6) | ((d[3] as u32) >> 2)
+}
+
 /// The header's checksum.
 pub fn header_check<H: Hash>(hash: &H, h: &Header) -> u32 {
-    let mut msg = from_bytes(b"keyshare v2 header\0");
+    let mut msg = from_bytes(b"keyshare v3 header\0");
     append(&mut msg, &canonical(h));
     check20(hash, &msg)
 }
@@ -455,7 +495,7 @@ fn byte_value(v: usize) -> Option<u8> {
 
 /// Why a header line was rejected.
 pub enum HeaderError {
-    /// Not a `KEYSHARE-2` header.
+    /// Not a `KEYSHARE-3` header.
     NotHeader,
     /// A missing, extra or malformed field.
     BadField,
@@ -582,7 +622,7 @@ pub fn parse_header<H: Hash>(hash: &H, line: &[u8]) -> Result<Header, HeaderErro
         return Err(HeaderError::NotHeader);
     }
     let starts = starts_of(&lens);
-    if !word_is(&ws, &starts, &lens, 0, b"KEYSHARE-2") {
+    if !word_is(&ws, &starts, &lens, 0, b"KEYSHARE-3") {
         return Err(HeaderError::NotHeader);
     }
     if lens.len() < 2 {
@@ -607,9 +647,9 @@ pub fn parse_header<H: Hash>(hash: &H, line: &[u8]) -> Result<Header, HeaderErro
     Ok(h)
 }
 
-/// The checksum of line `index` holding `line`.
+/// The 30-bit check of line `index` holding `line`.
 pub fn line_check<H: Hash>(hash: &H, h: &Header, index: usize, line: &[u8]) -> u32 {
-    let mut msg = from_bytes(b"keyshare v2 line\0");
+    let mut msg = from_bytes(b"keyshare v3 line\0");
     append(&mut msg, &h.id);
     if h.share {
         msg.push(b'S');
@@ -624,10 +664,70 @@ pub fn line_check<H: Hash>(hash: &H, h: &Header, index: usize, line: &[u8]) -> u
     msg.push((i >> 8) as u8);
     msg.push(i as u8);
     append(&mut msg, line);
-    check20(hash, &msg)
+    check30(hash, &msg)
 }
 
-/// Numbered line `index` (counting from 0; printed from 1).
+/// Characters per line before the spares: 32 for the bytes, 6 for the check.
+pub const LINE_CHARS: usize = 2 * linecode::INFO;
+/// Spare characters per line.
+pub const SPARE_CHARS: usize = 2 * linecode::SPARE;
+
+/// The symbols of a line: each pair of 5-bit values is one 10-bit symbol (a
+/// trailing odd value is left out).
+pub fn symbols_of(vals: &[u8]) -> Vec<u16> {
+    let mut syms: Vec<u16> = Vec::new();
+    let mut i = 0;
+    while i + 1 < vals.len() {
+        syms.push(((vals[i] as u16 & 31) << 5) | (vals[i + 1] as u16 & 31));
+        i += 2;
+    }
+    syms
+}
+
+/// The characters of symbols (two per symbol).
+pub fn symbol_chars(syms: &[u16]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < syms.len() {
+        out.push(b32_char(((syms[i] >> 5) & 31) as u8));
+        out.push(b32_char((syms[i] & 31) as u8));
+        i += 1;
+    }
+    out
+}
+
+/// The 5-bit values of `chars`, if all are base32.
+pub fn char_values(chars: &[u8]) -> Option<Vec<u8>> {
+    let mut v: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        match b32_value(chars[i]) {
+            Some(d) => v.push(d),
+            None => return None,
+        }
+        i += 1;
+    }
+    Some(v)
+}
+
+/// The 38 characters of line `index` holding `line` (its bytes, then its
+/// check), and the 24 spare characters after them.
+// Plain `match`es here and below, without closures, so that Aeneas can
+// translate the code.
+#[allow(clippy::manual_unwrap_or_default)]
+pub fn line_chars<H: Hash>(hash: &H, h: &Header, index: usize, line: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let mut chars = b32_encode(line);
+    append(&mut chars, &encode30(line_check(hash, h, index, line)));
+    let vals = match char_values(&chars) {
+        Some(v) => v,
+        None => Vec::new(),
+    };
+    let spare = symbol_chars(&linecode::spares(&symbols_of(&vals)));
+    (chars, spare)
+}
+
+/// Numbered line `index` (counting from 0; printed from 1): the number, the
+/// bytes in 8 groups of 4, the check, a `|`, and the spares in groups of 4.
 pub fn render_line<H: Hash>(hash: &H, h: &Header, index: usize, line: &[u8]) -> Vec<u8> {
     let width = decimal(fec::total_lines(h.bytes, h.k, h.p)).len();
     let num = decimal(index + 1);
@@ -639,9 +739,9 @@ pub fn render_line<H: Hash>(hash: &H, h: &Header, index: usize, line: &[u8]) -> 
     }
     append(&mut out, &num);
     out.push(b' ');
-    let chars = b32_encode(line);
+    let (chars, spare) = line_chars(hash, h, index, line);
     let mut j = 0;
-    while j < chars.len() {
+    while j < 32 {
         if j % 4 == 0 {
             out.push(b' ');
         }
@@ -650,19 +750,21 @@ pub fn render_line<H: Hash>(hash: &H, h: &Header, index: usize, line: &[u8]) -> 
     }
     out.push(b' ');
     out.push(b' ');
-    append(&mut out, &encode20(line_check(hash, h, index, line)));
+    while j < LINE_CHARS {
+        out.push(chars[j]);
+        j += 1;
+    }
+    out.push(b' ');
+    out.push(b'|');
+    let mut j = 0;
+    while j < spare.len() {
+        if j % 4 == 0 {
+            out.push(b' ');
+        }
+        out.push(spare[j]);
+        j += 1;
+    }
     out
-}
-
-/// A numbered line as read: its printed number (if any), its 20 bytes and its
-/// checksum.
-pub struct ParsedLine {
-    /// The printed line number.
-    pub number: Option<usize>,
-    /// The 20 bytes.
-    pub line: Vec<u8>,
-    /// The checksum.
-    pub check: u32,
 }
 
 /// The printed line number at the start of the words of a line, and how many
@@ -699,12 +801,12 @@ pub fn line_number(ws: &[u8], lens: &[usize]) -> (Option<usize>, usize) {
     (parse_decimal(&d), lens[0])
 }
 
-/// The bytes of `ws` from `skip` on, without hyphens.
-fn strip_hyphens(ws: &[u8], skip: usize) -> Vec<u8> {
+/// The bytes of `ws` from `skip` on, without hyphens and `|`.
+fn strip_marks(ws: &[u8], skip: usize) -> Vec<u8> {
     let mut chars: Vec<u8> = Vec::new();
     let mut i = skip;
     while i < ws.len() {
-        if ws[i] != b'-' {
+        if ws[i] != b'-' && ws[i] != b'|' {
             chars.push(ws[i]);
         }
         i += 1;
@@ -723,38 +825,81 @@ fn slice_of(s: &[u8], start: usize, len: usize) -> Vec<u8> {
     v
 }
 
-/// Parses a numbered line: an optional number (digits, optionally followed by
-/// `:` or `.`), then 36 characters (32 for the bytes and 4 for the checksum),
-/// ignoring spaces and hyphens. A first word of digits is the number only if
-/// 36 characters follow it; otherwise it is data, so a line typed without its
-/// number whose first group is all digits (`1234 ABCD ...`) still parses.
-pub fn parse_line(input: &[u8]) -> Option<ParsedLine> {
-    let (ws, lens) = words(input);
-    if lens.is_empty() {
-        return None;
-    }
-    let (n0, skip) = line_number(&ws, &lens);
-    let after = strip_hyphens(&ws, skip);
-    let number = if skip > 0 && after.len() != 36 { None } else { n0 };
-    let chars = if skip > 0 && after.len() != 36 { strip_hyphens(&ws, 0) } else { after };
-    if chars.len() != 36 {
-        return None;
-    }
-    let body = slice_of(&chars, 0, 32);
-    let tail = slice_of(&chars, 32, 4);
-    let line = match b32_decode(&body) {
+/// A line's bytes and check read directly from its first 38 characters
+/// (`chars` has at least 38), without the spares. `None` if they aren't
+/// base32.
+#[allow(clippy::manual_map)]
+pub fn direct_line(chars: &[u8]) -> Option<(Vec<u8>, u32)> {
+    let line = match b32_decode(&slice_of(chars, 0, 32)) {
         Some(l) => l,
         None => return None,
     };
-    let check = match decode20(&tail) {
-        Some(c) => c,
+    match decode30(&slice_of(chars, 32, 6)) {
+        Some(check) => Some((line, check)),
+        None => None,
+    }
+}
+
+/// A line's bytes and check from its typed characters: the 38 characters,
+/// then any number of its spare characters (up to all 24). Typos are
+/// corrected when enough spares were typed: each wrong symbol (pair of
+/// characters) costs two spare symbols. `None` if the characters aren't
+/// base32, there are too few or too many, or too many typos to correct.
+pub fn rebuild_line(chars: &[u8]) -> Option<(Vec<u8>, u32)> {
+    if chars.len() < LINE_CHARS || chars.len() > LINE_CHARS + SPARE_CHARS {
+        return None;
+    }
+    let vals = match char_values(chars) {
+        Some(v) => v,
         None => return None,
     };
-    Some(ParsedLine {
-        number,
-        line,
-        check,
-    })
+    let info = match linecode::rebuild(&symbols_of(&vals)) {
+        Some(i) => i,
+        None => return None,
+    };
+    direct_line(&symbol_chars(&info))
+}
+
+/// How a typed line reads: with its first word taken as the printed line
+/// number (when it is digits), and as a whole. Each reading is the typed
+/// characters without spaces, hyphens and `|`, upper-cased; it is `None`
+/// when it has characters that aren't base32 or the wrong number of them.
+pub struct Readings {
+    /// The printed number, if the first word is one.
+    pub number: Option<usize>,
+    /// The characters after the number.
+    pub after: Option<Vec<u8>>,
+    /// All the characters.
+    pub whole: Option<Vec<u8>>,
+}
+
+/// `chars` if it has 38 to 62 characters, all base32.
+#[allow(clippy::manual_map)]
+fn fits(chars: Vec<u8>) -> Option<Vec<u8>> {
+    if chars.len() < LINE_CHARS || chars.len() > LINE_CHARS + SPARE_CHARS {
+        return None;
+    }
+    match char_values(&chars) {
+        Some(_) => Some(chars),
+        None => None,
+    }
+}
+
+/// The readings of a typed line.
+pub fn readings(input: &[u8]) -> Readings {
+    let (ws, lens) = words(input);
+    let (number, skip) = line_number(&ws, &lens);
+    let after = if skip > 0 { fits(strip_marks(&ws, skip)) } else { None };
+    let whole = fits(strip_marks(&ws, 0));
+    Readings { number, after, whole }
+}
+
+/// How many characters of a typed line count (after a printed number, if
+/// there is one): at most 38 plus 24 matter.
+pub fn typed_chars(input: &[u8]) -> usize {
+    let (ws, lens) = words(input);
+    let (_, skip) = line_number(&ws, &lens);
+    strip_marks(&ws, skip).len()
 }
 
 /// The result of offering a line to a [`Collector`].
@@ -824,28 +969,99 @@ fn store(c: &mut Collector, i: usize, line: &[u8]) {
     c.present[i] = true;
 }
 
-/// Offers `input` as line `index` (counting from 0). A printed line number, if
-/// there is one and its checksum matches, takes precedence.
-pub fn offer<H: Hash>(hash: &H, c: &mut Collector, index: usize, input: &[u8]) -> LineResult {
-    let parsed = match parse_line(input) {
-        Some(p) => p,
-        None => return LineResult::Malformed,
-    };
-    let total = c.present.len();
-    match parsed.number {
+/// The line a candidate (`line`, `check`) is, if any: the printed number
+/// `number`, if given and its check matches, else `index` if its check
+/// matches.
+#[allow(clippy::too_many_arguments)]
+fn pick<H: Hash>(
+    hash: &H,
+    h: &Header,
+    total: usize,
+    index: usize,
+    number: Option<usize>,
+    line: &[u8],
+    check: u32,
+) -> Option<usize> {
+    match number {
         Some(n) => {
-            if n >= 1 && n <= total && n - 1 != index && line_check(hash, &c.header, n - 1, &parsed.line) == parsed.check {
-                store(c, n - 1, &parsed.line);
-                return LineResult::Accepted(n - 1);
+            if n >= 1 && n <= total && n - 1 != index && line_check(hash, h, n - 1, line) == check {
+                return Some(n - 1);
             }
         }
         None => {}
     }
-    if index < total && line_check(hash, &c.header, index, &parsed.line) == parsed.check {
-        store(c, index, &parsed.line);
-        return LineResult::Accepted(index);
+    if index < total && line_check(hash, h, index, line) == check {
+        Some(index)
+    } else {
+        None
     }
-    LineResult::ChecksumMismatch
+}
+
+/// Stores a candidate line if [`pick`] places it; the line it was stored as.
+fn try_line<H: Hash>(
+    hash: &H,
+    c: &mut Collector,
+    index: usize,
+    number: Option<usize>,
+    cand: Option<(Vec<u8>, u32)>,
+) -> Option<usize> {
+    match cand {
+        Some((line, check)) => {
+            let total = c.present.len();
+            match pick(hash, &c.header, total, index, number, &line, check) {
+                Some(i) => {
+                    store(c, i, &line);
+                    Some(i)
+                }
+                None => None,
+            }
+        }
+        None => None,
+    }
+}
+
+/// Offers `input` as line `index` (counting from 0): its 38 characters,
+/// then any of its spare characters, optionally after its printed number.
+/// The 38 characters are tried as they are, then (if spares were typed)
+/// rebuilt with the spares, correcting typos; the line is accepted when its
+/// check matches. A printed line number, if there is one and the check
+/// matches it, takes precedence.
+pub fn offer<H: Hash>(hash: &H, c: &mut Collector, index: usize, input: &[u8]) -> LineResult {
+    let r = readings(input);
+    let mut any = false;
+    match r.after {
+        Some(chars) => {
+            any = true;
+            match try_line(hash, c, index, r.number, direct_line(&chars)) {
+                Some(i) => return LineResult::Accepted(i),
+                None => {}
+            }
+            if chars.len() > LINE_CHARS {
+                match try_line(hash, c, index, r.number, rebuild_line(&chars)) {
+                    Some(i) => return LineResult::Accepted(i),
+                    None => {}
+                }
+            }
+        }
+        None => {}
+    }
+    match r.whole {
+        Some(chars) => {
+            any = true;
+            match try_line(hash, c, index, None, direct_line(&chars)) {
+                Some(i) => return LineResult::Accepted(i),
+                None => {}
+            }
+            if chars.len() > LINE_CHARS {
+                match try_line(hash, c, index, None, rebuild_line(&chars)) {
+                    Some(i) => return LineResult::Accepted(i),
+                    None => {}
+                }
+            }
+        }
+        None => {}
+    }
+    if any { LineResult::ChecksumMismatch } else { LineResult::Malformed }
 }
 
 /// Marks line `index` as unreadable.
@@ -965,9 +1181,9 @@ pub enum Error {
     TooFewLines { have: usize, need: usize },
 }
 
-/// Whether `line` starts with `KEYSHARE-2` (any case).
+/// Whether `line` starts with `KEYSHARE-3` (any case).
 pub fn is_header_line(line: &[u8]) -> bool {
-    let m = b"KEYSHARE-2";
+    let m = b"KEYSHARE-3";
     if line.len() < m.len() {
         return false;
     }
@@ -1002,7 +1218,7 @@ fn get_line(bytes: &[u8], start: usize, len: usize) -> Vec<u8> {
 
 /// Reads a file given as lines (one after another in `bytes`, lengths in
 /// `lens`). Empty lines and lines starting with `#` are ignored; lines
-/// starting with `KEYSHARE-2` are headers; the others are numbered lines, in
+/// starting with `KEYSHARE-3` are headers; the others are numbered lines, in
 /// order.
 pub fn decode<H: Hash>(hash: &H, bytes: &[u8], lens: &[usize]) -> Result<Decoded, Error> {
     let h = match find_header(hash, bytes, lens) {
@@ -1146,9 +1362,100 @@ mod tests {
         for v in [0u32, 1, 0xfffff, 0x12345] {
             assert_eq!(decode20(&encode20(v)), Some(v));
         }
+        for v in [0u32, 1, (1 << 30) - 1, 0x2345_6789 & ((1 << 30) - 1)] {
+            assert_eq!(decode30(&encode30(v)), Some(v));
+        }
         assert_eq!(b32_value(b'o'), Some(0));
         assert_eq!(b32_value(b'L'), Some(1));
         assert_eq!(b32_value(b'U'), None);
+    }
+
+    /// A hash for tests: not SHA-512, but deterministic and well mixed.
+    struct TestHash;
+    impl Hash for TestHash {
+        fn sha512(&self, msg: &[u8]) -> Vec<u8> {
+            let mut h: u64 = 0xcbf29ce484222325;
+            let mut out = Vec::new();
+            for round in 0..8u64 {
+                for &b in msg {
+                    h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+                }
+                h ^= round.wrapping_mul(0x9e3779b97f4a7c15);
+                out.extend_from_slice(&h.to_be_bytes());
+            }
+            out
+        }
+    }
+
+    fn header() -> Header {
+        Header { share: true, x: 2, n: 3, t: 2, id: vec![1, 2, 3, 4, 5], bytes: 40, k: 2, p: 3 }
+    }
+
+    /// Line 0's printed text, and its characters without spaces, number or bar.
+    fn printed() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let h = header();
+        let line: Vec<u8> = (0..20u8).map(|i| i.wrapping_mul(29).wrapping_add(3)).collect();
+        let text = render_line(&TestHash, &h, 0, &line);
+        let (chars, spare) = line_chars(&TestHash, &h, 0, &line);
+        assert_eq!((chars.len(), spare.len()), (LINE_CHARS, SPARE_CHARS));
+        (text, chars, spare)
+    }
+
+    fn typo(c: u8) -> u8 {
+        if c == b'Z' { b'Y' } else { b'Z' }
+    }
+
+    #[test]
+    fn printed_line_reads_back() {
+        let (text, chars, _) = printed();
+        let mut c = collector(header());
+        assert!(matches!(offer(&TestHash, &mut c, 0, &text), LineResult::Accepted(0)));
+        // Without its number or spares, in lower case.
+        let mut c = collector(header());
+        let lower: Vec<u8> = chars.iter().map(|b| b.to_ascii_lowercase()).collect();
+        assert!(matches!(offer(&TestHash, &mut c, 0, &lower), LineResult::Accepted(0)));
+    }
+
+    #[test]
+    fn typos_are_corrected_with_spares() {
+        let (_, chars, spare) = printed();
+        for typos in 1..=3usize {
+            let mut typed = chars.clone();
+            for t in 0..typos {
+                let i = t * 13 + 1;
+                typed[i] = typo(typed[i]);
+            }
+            // Without enough spares the line doesn't check out...
+            let mut c = collector(header());
+            let mut short = typed.clone();
+            short.extend_from_slice(&spare[..4 * typos - 1]);
+            assert!(matches!(offer(&TestHash, &mut c, 0, &short), LineResult::ChecksumMismatch));
+            // ...and with 4 spare characters per typo, it does.
+            let mut enough = typed.clone();
+            enough.extend_from_slice(&spare[..4 * typos]);
+            let mut c = collector(header());
+            assert!(matches!(offer(&TestHash, &mut c, 0, &enough), LineResult::Accepted(0)), "typos={typos}");
+        }
+    }
+
+    #[test]
+    fn a_line_starting_with_digits_typed_without_its_number_reads() {
+        // Find a line whose data starts with 4 digits.
+        let h = header();
+        for seed in 0..=255u8 {
+            let line: Vec<u8> = (0..20u8).map(|i| i.wrapping_mul(seed).wrapping_add(seed)).collect();
+            let (chars, _) = line_chars(&TestHash, &h, 0, &line);
+            if !chars[..4].iter().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let mut typed = chars[..4].to_vec();
+            typed.push(b' ');
+            typed.extend_from_slice(&chars[4..]);
+            let mut c = collector(header());
+            assert!(matches!(offer(&TestHash, &mut c, 0, &typed), LineResult::Accepted(0)));
+            return;
+        }
+        panic!("no line starting with digits");
     }
 
     #[test]

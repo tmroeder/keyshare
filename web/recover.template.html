@@ -114,6 +114,8 @@ class Engine {
     const r = this.call(this.x.collector_offer, text.trim(), c, index);
     return r >= 0 ? r : r === -1 ? "malformed" : "mismatch";
   }
+  /** How many characters of a typed line count (38 make a line, then up to 24 spares). */
+  typedChars(text) { return this.call(this.x.typed_chars, text); }
   skip(c, index) { this.x.collector_skip(c, index); }
   dropCollector(c) { this.x.collector_drop(c); }
   dropPage(p) { this.x.page_drop(p); }
@@ -156,7 +158,7 @@ class Session {
     if (want === "share" && !h.share)
       return "That is the ciphertext, not a share. We need the shares first; the ciphertext comes next.";
     if (want === "ciphertext" && h.share)
-      return `That is share ${h.x}, not the ciphertext. The ciphertext's top line says KEYSHARE-2 CIPHERTEXT.`;
+      return `That is share ${h.x}, not the ciphertext. The ciphertext's top line says KEYSHARE-3 CIPHERTEXT.`;
     if (this.id && h.id !== this.id)
       return `That page belongs to a different set (file id ${h.id}), but the pages so far have file id ${this.id}. Look for pages marked ${this.id}.`;
     if (h.share) {
@@ -215,9 +217,9 @@ function welcome() {
       It was split into printed pages so that no single person could open it alone.</p>
       <p>You will need:</p>
       <ul>
-        <li><strong>some of the shares</strong>: pages whose top line starts with <code>KEYSHARE-2 SHARE</code>.
+        <li><strong>some of the shares</strong>: pages whose top line starts with <code>KEYSHARE-3 SHARE</code>.
           Each share says how many are needed.</li>
-        <li><strong>the ciphertext</strong>: pages whose top line starts with <code>KEYSHARE-2 CIPHERTEXT</code>,
+        <li><strong>the ciphertext</strong>: pages whose top line starts with <code>KEYSHARE-3 CIPHERTEXT</code>,
           or the same thing as a file.</li>
       </ul>
       <p>You can type the pages in, or open them if you have them as files.
@@ -248,10 +250,10 @@ function entry(want, note = "") {
   const isShare = want === "share";
   const intro = isShare
     ? (S.need === null
-        ? `<p>Each share is a page (or a few pages) whose top line starts with <code>KEYSHARE-2 SHARE</code>.
+        ? `<p>Each share is a page (or a few pages) whose top line starts with <code>KEYSHARE-3 SHARE</code>.
            Start with any one of them.</p>`
         : `<p>Now another share: any one you haven't entered yet.</p>`)
-    : `<p>Now the ciphertext: the pages whose top line starts with <code>KEYSHARE-2 CIPHERTEXT</code>.
+    : `<p>Now the ciphertext: the pages whose top line starts with <code>KEYSHARE-3 CIPHERTEXT</code>.
        It can be long, so if it is also on a USB stick or in an email, opening the file is much quicker.</p>`;
   show(isShare ? 1 : 2, `
     <h1>${isShare ? (S.need === null ? "The first share" : "The next share") : "The ciphertext"}</h1>
@@ -286,7 +288,7 @@ function pasteText(want) {
   show(want === "share" ? 1 : 2, `
     <h1>Paste the text</h1>
     <div class="panel">
-      <p>Paste the whole page, including its top line (<code>KEYSHARE-2 …</code>).</p>
+      <p>Paste the whole page, including its top line (<code>KEYSHARE-3 …</code>).</p>
       <textarea id="txt" autofocus spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
       <div class="msg" id="msg"></div>
       <div class="row"><button class="primary" id="ok">Check it</button><button id="back">Back</button></div>
@@ -309,10 +311,10 @@ function typeHeader(want, note = "") {
   show(want === "share" ? 1 : 2, `
     <h1>Type the top line</h1>
     <div class="panel">
-      <p>Type the whole top line of the page, exactly as printed. It starts with <code>KEYSHARE-2</code>.
+      <p>Type the whole top line of the page, exactly as printed. It starts with <code>KEYSHARE-3</code>.
       Upper or lower case both work. If it is hard to read, the same line is printed again at the bottom of the page.</p>
       <input type="text" id="hdr" class="bigline" autofocus spellcheck="false" autocapitalize="characters" autocomplete="off"
-        placeholder="KEYSHARE-2 …">
+        placeholder="KEYSHARE-3 …">
       <div class="msg ${note ? "bad" : ""}" id="msg">${esc(note)}</div>
       <div class="row"><button class="primary" id="ok">Check it</button><button id="back">Back</button></div>
     </div>`);
@@ -366,13 +368,16 @@ function typeLines(want, c, h, feedback = null) {
   show(want === "share" ? 1 : 2, `
     <h1>${h.share ? `Share ${h.x}` : "The ciphertext"}: type the lines</h1>
     <div class="panel">
-      <p class="muted">Type each line as it appears after its number: the groups of four characters and the last group.
-      Spaces don't matter. You won't always need every line; this stops as soon as it has enough.</p>
+      <p class="muted">Type each line as it appears after its number, up to the <b>|</b>: eight groups of four characters and a group of six.
+      Spaces and capitals don't matter. The line is checked as you type and saved as soon as it is right.
+      If it doesn't check out, keep going with the characters after the <b>|</b>: they fix typos, and it stops as soon as the line is right.
+      You won't always need every line; this stops as soon as it has enough.</p>
       ${lineMap(c, n)}
       <p class="muted">${left} more good line${left === 1 ? "" : "s"} needed · line ${n + 1} of ${h.total}</p>
       <div class="lineno">Line ${n + 1}</div>
       <input type="text" id="ln" autofocus spellcheck="false" autocapitalize="characters" autocomplete="off"
-        placeholder="XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX  XXXX">
+        placeholder="XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX  XXXXXX | XXXX XXXX …">
+      <div class="muted" id="count" aria-live="off"></div>
       <div class="msg ${feedback ? feedback.kind : ""}" id="msg">${feedback ? esc(feedback.text) : ""}</div>
       <div class="row">
         <button class="primary" id="ok">Save this line</button>
@@ -380,22 +385,38 @@ function typeLines(want, c, h, feedback = null) {
         <button id="leave">Stop typing this page</button>
       </div>
     </div>`);
+  const LINE = 38, SPARE = 24;
+  const saved = (r) => r === n
+    ? typeLines(want, c, h, { kind: "good", text: `✓ Line ${n + 1} saved.` })
+    : typeLines(want, c, h, { kind: "good", text: `✓ That was line ${r + 1}, not line ${n + 1}. It has been saved as line ${r + 1}.` });
+  // Checked as it is typed: saved as soon as it checks out.
+  const progress = () => {
+    const text = $("#ln").value;
+    const k = E.typedChars(text);
+    if (k >= LINE) {
+      const r = E.offer(c, n, text);
+      if (typeof r === "number") return saved(r);
+    }
+    $("#count").textContent = k < LINE ? `${k} of ${LINE} characters`
+      : k < LINE + SPARE ? `Doesn't check out yet: keep typing the characters after the | (${k - LINE} of ${SPARE})`
+      : `All ${SPARE} characters after the | typed`;
+  };
   const go = () => {
     const text = $("#ln").value;
     if (!text.trim()) return;
     const r = E.offer(c, n, text);
-    if (r === "malformed") {
-      $("#msg").className = "msg bad";
-      $("#msg").textContent = "That isn't a whole line: each line has 8 groups of 4 characters, then a last group of 4. Check it and fix it, or choose “I can't read this line”.";
-    } else if (r === "mismatch") {
-      $("#msg").className = "msg bad";
-      $("#msg").textContent = "That line doesn't check out, so something was mistyped. Look again closely and fix it, or choose “I can't read this line”.";
-    } else if (r === n) {
-      typeLines(want, c, h, { kind: "good", text: `✓ Line ${n + 1} saved.` });
+    const k = E.typedChars(text);
+    if (typeof r === "number") return saved(r);
+    $("#msg").className = "msg bad";
+    if (r === "malformed" && k < LINE) {
+      $("#msg").textContent = `That isn't a whole line: each line has 8 groups of 4 characters, then a group of 6, before the |. Check it and fix it, or choose “I can't read this line”.`;
+    } else if (k < LINE + SPARE) {
+      $("#msg").textContent = "That line doesn't check out yet, so something was mistyped. Type the characters after the | on that line, a group at a time: they fix typos, and it is saved as soon as it checks out. Or fix it, or choose “I can't read this line”.";
     } else {
-      typeLines(want, c, h, { kind: "good", text: `✓ That was line ${r + 1}, not line ${n + 1}. It has been saved as line ${r + 1}.` });
+      $("#msg").textContent = "That line doesn't check out, even with all the characters after the |. Look again closely and fix it, or choose “I can't read this line”.";
     }
   };
+  $("#ln").oninput = progress;
   $("#ln").onkeydown = (e) => { if (e.key === "Enter") go(); };
   $("#ok").onclick = go;
   $("#skip").onclick = () => { E.skip(c, n); typeLines(want, c, h, { kind: "", text: `Skipped line ${n + 1}.` }); };

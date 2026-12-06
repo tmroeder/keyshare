@@ -143,7 +143,7 @@ fn error_json(msg: &str) -> String {
 
 fn header_error(e: &text::HeaderError) -> &'static str {
     match e {
-        text::HeaderError::NotHeader => "not a KEYSHARE-2 line",
+        text::HeaderError::NotHeader => "not a KEYSHARE-3 line",
         text::HeaderError::BadField => "a part of the line is missing or garbled",
         text::HeaderError::OutOfRange => "a number on the line is out of range",
         text::HeaderError::Checksum => "the line's check characters don't match (a typo?)",
@@ -305,6 +305,17 @@ pub unsafe extern "C" fn collector_offer(c: i32, index: usize, ptr: *const u8, l
     })
 }
 
+/// How many characters of a typed line count (after its number, if any):
+/// 38 make a line, and up to 24 spare characters follow.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn typed_chars(ptr: *const u8, len: usize) -> usize {
+    // SAFETY: passed on.
+    text::typed_chars(unsafe { input(ptr, len) })
+}
+
 /// Marks line `index` as unreadable.
 #[unsafe(no_mangle)]
 pub extern "C" fn collector_skip(c: i32, index: usize) {
@@ -427,12 +438,12 @@ pub unsafe extern "C" fn read_file(ptr: *const u8, len: usize) -> i32 {
         Ok(d) => store_page(s, d.header, d.fec.payload),
         Err(e) => {
             s.info = error_json(&match e {
-                text::Error::NoHeader(None) => "this file has no KEYSHARE-2 line".into(),
+                text::Error::NoHeader(None) => "this file has no KEYSHARE-3 line".into(),
                 text::Error::NoHeader(Some(he)) => {
-                    format!("the KEYSHARE-2 line can't be read: {}", header_error(&he))
+                    format!("the KEYSHARE-3 line can't be read: {}", header_error(&he))
                 }
                 text::Error::HeadersDisagree => {
-                    "the two KEYSHARE-2 lines in this file disagree".into()
+                    "the two KEYSHARE-3 lines in this file disagree".into()
                 }
                 text::Error::Fec(fe) => format!("too much of this page is damaged: {}", fec_error(&fe)),
                 text::Error::TooFewLines { have, need } => format!(

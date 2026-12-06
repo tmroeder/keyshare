@@ -43,9 +43,21 @@ async function open(host, url = "file:///recover.html") {
   // first WebAssembly calls) can take a while, so leave it some time.
   const click = async (s) => { $(s).click(); await sleep(25); };
   const type = async (s, v) => { $(s).value = v; $(s).dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter" })); await sleep(25); };
+  // Types v one character at a time, as a person would; returns how many
+  // characters were typed before the line was taken (the input replaced).
+  const keys = async (s, v) => {
+    const el = $(s);
+    for (let i = 0; i < v.length; i++) {
+      el.value += v[i];
+      el.dispatchEvent(new w.Event("input"));
+      if ($(s) !== el) { await sleep(25); return i + 1; }
+    }
+    await sleep(25);
+    return v.length;
+  };
   const file = async (want, name) => { const b = fs.readFileSync(D + "/" + name);
     await w.openFile(want, { name, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.length) }); await sleep(25); };
-  return { w, doc, $, text, click, type, file };
+  return { w, doc, $, text, click, type, keys, file };
 }
 
 const lines = (f) => fs.readFileSync(D + "/" + f, "utf8").split("\n");
@@ -59,20 +71,23 @@ const body = (f, n) => lines(f).find((l) => l.trim().startsWith(n + " ")).trim()
   await p.click("#go");
   check(p.text().includes("The first share"), "asks for the first share");
   await p.click("#c-type");
-  await p.type("#hdr", "KEYSHARE-2 SHARE ID=CSJ4 garbled");
+  await p.type("#hdr", "KEYSHARE-3 SHARE ID=CSJ4 garbled");
   check(p.$("#msg").className.includes("bad") && p.text().includes("doesn't match"), "garbled header rejected");
   await p.type("#hdr", hdr("vault.share4.txt").toLowerCase());
   check(p.text().includes("Line 1") && p.doc.querySelectorAll(".linemap i").length === 5, "typing screen with 5-line map");
   await p.click("#skip");
   check(p.text().includes("Skipped line 1") && p.text().includes("Line 2"), "skip moves on");
   const l2 = body("vault.share4.txt", 2);
-  await p.type("#ln", (l2[0] === "Z" ? "Y" : "Z") + l2.slice(1));
-  check(p.text().includes("doesn't check out"), "typo caught");
+  const typo2 = (l2[0] === "Z" ? "Y" : "Z") + l2.slice(1);
+  await p.type("#ln", typo2.split(" | ")[0]);
+  check(p.text().includes("doesn't check out yet"), "typo caught; spares asked for");
   await p.type("#ln", "short");
   check(p.text().includes("isn't a whole line"), "short line caught");
-  await p.type("#ln", l2.replace(/ /g, "").toLowerCase());
-  check(p.text().includes("Line 2 saved") && p.text().includes("Line 3"), "line 2 saved");
-  await p.type("#ln", body("vault.share4.txt", 3));
+  p.$("#ln").value = "";
+  const n2 = await p.keys("#ln", typo2.replace(/[ |]/g, ""));
+  check(p.text().includes("Line 2 saved") && p.text().includes("Line 3") && n2 === 38 + 4, `a typo fixed by 4 spare characters (took ${n2})`);
+  const n3 = await p.keys("#ln", body("vault.share4.txt", 3).replace(/[ |]/g, "").toLowerCase());
+  check(n3 === 38, `a clean line is taken at its 38th character (took ${n3})`);
   check(p.text().includes("Share 4 is complete") && p.text().includes("2 more shares needed"), "share 4 complete");
   await p.click("#go");
   await p.click("#c-paste");

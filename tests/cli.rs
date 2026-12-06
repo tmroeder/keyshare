@@ -165,7 +165,7 @@ fn random_line_loss_up_to_the_parity_is_repaired() {
     let s = Setup::new(3000, &["--shares", "3", "--threshold", "2"]);
     let ct = read(&s.ct());
     let lines = numbered(&ct).len();
-    let header_line = ct.lines().find(|l| l.starts_with("KEYSHARE-2")).unwrap();
+    let header_line = ct.lines().find(|l| l.starts_with("KEYSHARE-3")).unwrap();
     let parity: usize = header_line
         .split("LINES=")
         .nth(1)
@@ -214,13 +214,15 @@ fn too_much_damage_is_reported() {
     assert_eq!(code, 1, "{err}");
 }
 
-/// Typos (wrong or swapped characters) are caught by the line checksums and
-/// treated as missing lines.
+/// A few typos in a line are corrected by its spare characters; a line with
+/// too many is caught by its check and treated as missing.
 #[test]
 fn typos_are_caught_and_repaired() {
     let s = Setup::new(500, &["--shares", "3", "--threshold", "2"]);
     let share = read(&s.share(2));
-    let damaged = edit_lines(&share, &[1], |l| {
+    // Line 1: one transposition, which the line's spares correct. Line 2:
+    // wrong characters all through it, too many for its spares.
+    let damaged = edit_lines(&share, &[0], |l| {
         let mut c: Vec<char> = l.chars().collect();
         let i = c.iter().rposition(|&x| x != ' ').unwrap() - 8;
         c.swap(i, i + 1); // transposition
@@ -229,11 +231,22 @@ fn typos_are_caught_and_repaired() {
         }
         c.into_iter().collect()
     });
+    let damaged = edit_lines(&damaged, &[1], |l| {
+        let start = l.find(char::is_whitespace).unwrap();
+        let (num, rest) = l.split_at(start);
+        let rest: String = rest
+            .chars()
+            .enumerate()
+            .map(|(i, c)| if i % 6 == 2 && c.is_ascii_alphanumeric() { if c == 'Z' { 'Y' } else { 'Z' } } else { c })
+            .collect();
+        format!("{num}{rest}")
+    });
     let p = s.dir.path("typo");
     std::fs::write(&p, &damaged).unwrap();
     let (code, out, _) = run(&["check", &p], "");
     assert_eq!(code, 0);
     assert!(out.contains("rebuilt unreadable line(s) 2"), "{out}");
+    assert!(!out.contains("line(s) 1,"), "{out}");
     let (code, err) = s.decrypt(&s.ct(), &[s.share(1), p.clone()], &[]);
     assert_eq!(code, 0, "{err}");
     // repair writes a clean copy identical to the original.
@@ -348,14 +361,15 @@ fn body_lines(text: &str) -> Vec<String> {
 
 fn header_line(text: &str) -> String {
     text.lines()
-        .find(|l| l.starts_with("KEYSHARE-2"))
+        .find(|l| l.starts_with("KEYSHARE-3"))
         .unwrap()
         .to_string()
 }
 
-/// A scripted typing session: a bad header attempt, a typo that is retyped,
-/// an unreadable line that is skipped, and typing without spaces in lower
-/// case. The session stops as soon as it has enough lines.
+/// A scripted typing session: a bad header attempt, a typo fixed by typing
+/// spare characters, typos that are too many for the spares typed, a line
+/// retyped without spaces in lower case, and an unreadable line that is
+/// skipped. The session stops as soon as it has enough lines.
 #[test]
 fn type_in_a_share() {
     let s = Setup::new(
@@ -367,34 +381,42 @@ fn type_in_a_share() {
     let header = header_line(&text);
     // Share payload is 34 bytes: 2 data lines + 3 parity lines (the minimum).
     assert_eq!(lines.len(), 5);
-    let retyped = lines[0].replace(' ', "  "); // correct, with different spacing
-    let mut wrong = lines[0].clone();
-    let pos = wrong.len() - 12;
-    let ch = if &wrong[pos..pos + 1] == "Z" {
-        "Y"
-    } else {
-        "Z"
+    // Line 1 up to the |, with a typo; then its first group of spares.
+    let (before, spares) = lines[0].split_once(" | ").unwrap();
+    let typo = |l: &str, pos: usize| -> String {
+        let mut l = l.to_string();
+        let ch = if &l[pos..pos + 1] == "Z" { "Y" } else { "Z" };
+        l.replace_range(pos..pos + 1, ch);
+        l
     };
-    wrong.replace_range(pos..pos + 1, ch);
+    let wrong = typo(before, before.len() - 3);
+    let first_spares = spares.split(' ').next().unwrap().to_string();
+    // Line 3 with typos in 3 symbols and only one group of spares: it
+    // doesn't check out, and is retyped.
+    let (before3, _) = lines[2].split_once(" | ").unwrap();
+    let wrong3 = typo(&typo(&typo(before3, 4), 12), 20);
     let compact = |l: &str| -> String {
         let l = l.trim_start();
         let n = l.chars().take_while(|c| c.is_ascii_digit()).count();
         l[n..].split_whitespace().collect::<String>().to_lowercase()
     };
     let script = [
-        header.replacen("KEYSHARE-2 SHARE", "KEYSHARE-2 SHARE X", 1), // garbled header
+        header.replacen("KEYSHARE-3 SHARE", "KEYSHARE-3 SHARE X", 1), // garbled header
         header.to_lowercase(),
-        wrong,              // line 1 with a typo
-        retyped,            // line 1 retyped correctly
-        String::new(),      // line 2 unreadable: skip
-        compact(&lines[2]), // line 3 typed compactly, no number
+        wrong,                  // line 1 with a typo
+        first_spares,           // its first spares fix it
+        String::new(),          // line 2 unreadable: skip
+        wrong3,                 // line 3 with three typos
+        "0000".into(),          // not enough to fix them (and wrong)
+        compact(&lines[2]),     // line 3 retyped: compactly, no number
     ]
     .join("\n")
         + "\n";
     let out = s.dir.path("typed");
     let (code, stdout, stderr) = run(&["type", &out], &script);
     assert_eq!(code, 0, "{stdout}{stderr}");
-    assert!(stdout.contains("doesn't match its checksum"), "{stdout}");
+    assert!(stdout.contains("doesn't check out yet"), "{stdout}");
+    assert_eq!(stdout.matches("doesn't check out yet").count(), 3, "{stdout}");
     assert!(stdout.contains("skipped"), "{stdout}");
     assert!(
         !stdout.contains("line 4>"),
@@ -550,7 +572,7 @@ fn recover_wizard_rejects_wrong_pages() {
     let out = s.dir.path("recovered");
     let input = [
         String::new(),
-        "KEYSHARE-2 SHARE this is not right".into(),
+        "KEYSHARE-3 SHARE this is not right".into(),
         s.share(1),
         String::new(),
         s.share(1),           // the same share again

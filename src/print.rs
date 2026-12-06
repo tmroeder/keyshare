@@ -22,8 +22,10 @@ h1 { font-size: 22pt; margin: 0 0 2pt; }
 .held { font-size: 12pt; margin: 14pt 0 16pt; display: flex; gap: 14pt; align-items: baseline; }
 .held .blank { flex: 1; border-bottom: 1px solid #000; min-width: 0; }
 .held .blank.date { flex: 0 0 30%; }
-pre.lines { font-family: 'DejaVu Sans Mono', Menlo, Consolas, monospace; font-size: 11.5pt; line-height: 1.55;
+pre.lines { font-family: 'DejaVu Sans Mono', Menlo, Consolas, monospace; font-size: 9.8pt; line-height: 1.6;
             border-top: 1px solid #000; border-bottom: 1px solid #000; padding: 8pt 0; margin: 0 0 12pt; }
+pre.lines .spare { color: #555; }
+pre.lines .cols { color: #555; font-style: italic; }
 .how { font-size: 10.5pt; }
 .how code, .spec code { font-family: 'DejaVu Sans Mono', Menlo, Consolas, monospace; font-size: 9.5pt; }
 .spec { font-size: 9.6pt; line-height: 1.24; }
@@ -36,6 +38,34 @@ pre.lines { font-family: 'DejaVu Sans Mono', Menlo, Consolas, monospace; font-si
 .spec table.f td { vertical-align: top; padding: 0 8pt 1pt 0; }
 .spec table.f td:first-child { white-space: nowrap; }
 ";
+
+/// The lines of a page as HTML: the spares after each `|` in gray, and a
+/// row naming the columns above the first numbered line.
+fn lines_html(lines: &[&str]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for l in lines {
+        match l.split_once(" |") {
+            Some((line, spares)) => {
+                if !out.iter().any(|o| o.contains("class=\"cols\"")) {
+                    // Columns: data from the first group, the check after it.
+                    // The number (after any padding), then two spaces.
+                    let pad = line.len() - line.trim_start().len();
+                    let digits = line[pad..].chars().take_while(|c| c.is_ascii_digit()).count();
+                    let data = pad + digits + 2;
+                    let check = line.rfind("  ").unwrap_or(0) + 2;
+                    let mut cols = " ".repeat(data);
+                    cols.push_str(&format!("{:<w$}", "data: 32 characters", w = check - data));
+                    cols.push_str(&format!("{:<w$}", "check", w = line.len() - check + 3));
+                    cols.push_str("spares: only to fix typos");
+                    out.push(format!("<span class=\"cols\">{}</span>", esc(&cols)));
+                }
+                out.push(format!("{} <span class=\"spare\">|{}</span>", esc(line), esc(spares)));
+            }
+            None => out.push(esc(l)),
+        }
+    }
+    out.join("\n")
+}
 
 /// One printable item: its header and the clean text of its lines.
 fn section(header: &Header, payload: &[u8]) -> String {
@@ -66,10 +96,12 @@ fn section(header: &Header, payload: &[u8]) -> String {
          <p>With the program ({}):<br><code>keyshare recover</code> &mdash; step by step: type in the pages (or load them from files), then save the file. Every line is checked as it is typed; press Enter to skip an unreadable line.<br>\
          <code>keyshare decrypt --out FILE CIPHERTEXT SHARE...</code> &mdash; when all the files are at hand.<br>\
          Without installing anything: download <code>recover.html</code> from the program's site, and open the downloaded file in a web browser. It does the same, step by step, and works offline.</p>\n\
-         <p>{}<br>Each line ends with a checksum, and the extra lines let damaged or unreadable lines be rebuilt. \
+         <p>{}<br>Type each line up to its <b>|</b>: 38 characters (190 bits: 160 of data and a 30-bit check). \
+         The 24 characters after the <b>|</b> (120 more bits) are spares that fix typos: type them only when a line doesn&rsquo;t check out, \
+         and only until it does (about 4 per typo). The extra lines at the end of each block let damaged or unreadable lines be rebuilt. \
          The next page describes the format, for recovering the file without the program.</p>\n</div>\n</section>\n\
          <section class=\"sheet spec\">\n{}</section>\n",
-        esc(&lines.join("\n")),
+        lines_html(&lines),
         esc(&header.requirement()),
         esc(spec::PROJECT_URL),
         esc(armor::CHARACTERS),
@@ -116,6 +148,25 @@ mod tests {
             .split("</pre>")
             .next()
             .unwrap();
-        assert_eq!(&*armor::decode(pre).unwrap().payload, &p);
+        let mut plain = String::new();
+        let mut in_tag = false;
+        for ch in pre.chars() {
+            match ch {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                c if !in_tag => plain.push(c),
+                _ => {}
+            }
+        }
+        assert_eq!(&*armor::decode(&plain).unwrap().payload, &p);
+        // The column names line up with the first numbered line.
+        let rows: Vec<&str> = plain.lines().collect();
+        let cols = rows.iter().position(|r| r.contains("data: 32")).unwrap();
+        let first = rows[cols + 1];
+        let number_end = first.len() - first.trim_start().len() + first.trim_start().find(' ').unwrap();
+        let data = number_end + first[number_end..].find(|c: char| c != ' ').unwrap();
+        assert_eq!(rows[cols].find("data"), Some(data));
+        assert_eq!(rows[cols].find("check"), first.rfind("  ").map(|i| i + 2));
+        assert_eq!(rows[cols].find("spares"), first.find('|').map(|i| i + 2));
     }
 }

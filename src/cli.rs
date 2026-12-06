@@ -204,7 +204,7 @@ fn read_file(path: &str) -> Result<Zeroizing<Vec<u8>>> {
 
 /// A file as loaded from disk.
 pub(crate) enum Loaded {
-    /// A KEYSHARE-2 file, repaired.
+    /// A KEYSHARE-3 file, repaired.
     Armored(armor::Decoded),
     /// A base64 file from the Go version.
     Go(Zeroizing<Vec<u8>>),
@@ -227,7 +227,7 @@ pub(crate) fn load(path: &str) -> Result<Loaded> {
         .map(|b| Loaded::Go(Zeroizing::new(b)))
         .ok_or_else(|| {
             Error::Format(format!(
-                "{path}: neither a KEYSHARE-2 file nor a base64 file"
+                "{path}: neither a KEYSHARE-3 file nor a base64 file"
             ))
         })
 }
@@ -508,7 +508,7 @@ pub(crate) fn read_line(io: &mut Io, prompt: &str) -> Result<String> {
 pub fn transcribe(io: &mut Io) -> Result<(Header, Zeroizing<Vec<u8>>, Report)> {
     writeln!(
         io.stdout,
-        "Type the line that starts with KEYSHARE-2 (at the top or the bottom of the page)."
+        "Type the line that starts with KEYSHARE-3 (at the top or the bottom of the page)."
     )?;
     let header = loop {
         let line = read_line(io, "header> ")?;
@@ -526,13 +526,15 @@ pub fn transcribe(io: &mut Io) -> Result<(Header, Zeroizing<Vec<u8>>, Report)> {
     writeln!(
         io.stdout,
         "  OK: {}. {} lines in blocks of {} data + {} parity lines.\n  \
-         Type each line as asked; press Enter to skip a line you can't read.",
+         Type each line as asked, up to the |; press Enter to skip a line you can't read.",
         header.description(),
         header.total_lines(),
         header.block_data,
         header.block_parity
     )?;
     let mut c = Collector::new(header.clone());
+    // A line that didn't check out, to be continued with spare characters.
+    let mut pending: Option<(usize, String)> = None;
     loop {
         match c.next() {
             Next::Done => break,
@@ -549,22 +551,38 @@ pub fn transcribe(io: &mut Io) -> Result<(Header, Zeroizing<Vec<u8>>, Report)> {
                 let t = line.trim();
                 if t.is_empty() || t == "?" {
                     c.skip(i);
+                    pending = None;
                     writeln!(io.stdout, "  skipped")?;
                     continue;
                 }
-                match c.offer(i, t) {
+                let prev = pending.take().filter(|(j, _)| *j == i).map(|(_, p)| p);
+                let text = armor::continue_line(prev.as_deref(), t);
+                match c.offer(i, &text) {
                     LineResult::Accepted(j) if j == i => writeln!(io.stdout, "  ok")?,
                     LineResult::Accepted(j) => {
                         writeln!(io.stdout, "  that was line {}; saved it", j + 1)?
                     }
-                    LineResult::Malformed => writeln!(
-                        io.stdout,
-                        "  expected 32 data characters and a 4-character checksum. Retype it, or press Enter to skip."
-                    )?,
-                    LineResult::ChecksumMismatch => writeln!(
-                        io.stdout,
-                        "  doesn't match its checksum (probably a typo). Retype it, or press Enter to skip."
-                    )?,
+                    LineResult::Malformed => {
+                        pending = prev.map(|p| (i, p));
+                        writeln!(
+                            io.stdout,
+                            "  expected 32 data characters and 6 check characters (then, if asked, the characters after the |). Retype it, or press Enter to skip."
+                        )?
+                    }
+                    LineResult::ChecksumMismatch => {
+                        if armor::typed_chars(&text) < armor::LINE_CHARS + armor::SPARE_CHARS {
+                            pending = Some((i, text));
+                            writeln!(
+                                io.stdout,
+                                "  doesn't check out yet (probably a typo). Type the characters after the | on that line, a group at a time, until it does; or retype it, or press Enter to skip."
+                            )?
+                        } else {
+                            writeln!(
+                                io.stdout,
+                                "  doesn't check out, even with all the characters after the |. Retype it, or press Enter to skip."
+                            )?
+                        }
+                    }
                 }
             }
         }

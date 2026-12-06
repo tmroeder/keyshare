@@ -117,7 +117,7 @@ impl Session {
             (Want::Ciphertext, Kind::Share { x, .. }) => {
                 return Some(format!(
                     "That is share {x}, not the ciphertext. The ciphertext's top line \
-                     says KEYSHARE-2 CIPHERTEXT."
+                     says KEYSHARE-3 CIPHERTEXT."
                 ));
             }
             _ => {}
@@ -199,7 +199,7 @@ impl Session {
                     writeln!(
                         io.stdout,
                         "  {} That doesn't match the top line of a page ({e}).\n    \
-                         Type the whole line that starts with KEYSHARE-2, exactly as printed.\n    \
+                         Type the whole line that starts with KEYSHARE-3, exactly as printed.\n    \
                          If it's hard to read, try the copy of it at the bottom of the page.",
                         st.cross()
                     )?;
@@ -262,14 +262,18 @@ fn type_lines(io: &mut Io, st: Style, h: &Header) -> Result<Option<(Zeroizing<Ve
     writeln!(
         io.stdout,
         "  {} This is {}.\n\n\
-         Now type the numbered lines, one at a time. You can leave out the spaces,\n\
-         and upper or lower case both work. If a line is smudged or unreadable,\n\
-         just press Enter to skip it: the page has spare lines to make up for it.\n\
-         You won't always need every line; it stops as soon as it has enough.\n",
+         Now type the numbered lines, one at a time, up to the | on each line. You\n\
+         can leave out the spaces, and upper or lower case both work. If a line\n\
+         doesn't check out, you'll be asked for some of the characters after its |,\n\
+         which fix typos. If a line is smudged or unreadable, just press Enter to\n\
+         skip it: the page has spare lines to make up for it. You won't always\n\
+         need every line; it stops as soon as it has enough.\n",
         st.tick(),
         h.description()
     )?;
     let mut c = Collector::new(h.clone());
+    // A line that didn't check out, to be continued with spare characters.
+    let mut pending: Option<(usize, String)> = None;
     loop {
         match c.next() {
             Next::Done => break,
@@ -300,10 +304,13 @@ fn type_lines(io: &mut Io, st: Style, h: &Header) -> Result<Option<(Zeroizing<Ve
                 let t = ask(io, &format!("line {}> ", i + 1))?;
                 if t.is_empty() || t == "?" {
                     c.skip(i);
+                    pending = None;
                     writeln!(io.stdout, "  skipped line {}", i + 1)?;
                     continue;
                 }
-                match c.offer(i, &t) {
+                let prev = pending.take().filter(|(j, _)| *j == i).map(|(_, p)| p);
+                let text = armor::continue_line(prev.as_deref(), &t);
+                match c.offer(i, &text) {
                     LineResult::Accepted(j) if j == i => writeln!(io.stdout, "  {}", st.tick())?,
                     LineResult::Accepted(j) => writeln!(
                         io.stdout,
@@ -313,18 +320,36 @@ fn type_lines(io: &mut Io, st: Style, h: &Header) -> Result<Option<(Zeroizing<Ve
                         i + 1,
                         j + 1
                     )?,
-                    LineResult::Malformed => writeln!(
-                        io.stdout,
-                        "  {} That isn't a whole line: each line has 8 groups of 4 characters,\n    \
-                         then a last group of 4. Retype it, or press Enter to skip it.",
-                        st.cross()
-                    )?,
-                    LineResult::ChecksumMismatch => writeln!(
-                        io.stdout,
-                        "  {} That line doesn't check out, so something was mistyped.\n    \
-                         Look again closely and retype it, or press Enter to skip it.",
-                        st.cross()
-                    )?,
+                    LineResult::Malformed => {
+                        pending = prev.map(|p| (i, p));
+                        writeln!(
+                            io.stdout,
+                            "  {} That isn't a whole line: each line has 8 groups of 4 characters,\n    \
+                             then a group of 6, before the |. Retype it, or press Enter to skip it.",
+                            st.cross()
+                        )?
+                    }
+                    LineResult::ChecksumMismatch => {
+                        if armor::typed_chars(&text) < armor::LINE_CHARS + armor::SPARE_CHARS {
+                            pending = Some((i, text));
+                            writeln!(
+                                io.stdout,
+                                "  {} That line doesn't check out yet, so something was mistyped.\n    \
+                                 Type the characters after the | on that line, a group at a time:\n    \
+                                 they fix typos, and it stops as soon as the line checks out.\n    \
+                                 (Or retype the whole line, or press Enter to skip it.)",
+                                st.cross()
+                            )?
+                        } else {
+                            writeln!(
+                                io.stdout,
+                                "  {} That line doesn't check out, even with all the characters\n    \
+                                 after the |. Look again closely and retype it, or press Enter\n    \
+                                 to skip it.",
+                                st.cross()
+                            )?
+                        }
+                    }
                 }
             }
         }
@@ -362,12 +387,12 @@ fn add_share(io: &mut Io, s: &mut Session) -> Result<()> {
         _ => writeln!(
             io.stdout,
             "Each share is a page (or a few pages) whose top line starts with\n\
-             KEYSHARE-2 SHARE. Start with any one of them.\n"
+             KEYSHARE-3 SHARE. Start with any one of them.\n"
         )?,
     }
     writeln!(
         io.stdout,
-        "Type the top line of the share (it starts with KEYSHARE-2 SHARE),\n\
+        "Type the top line of the share (it starts with KEYSHARE-3 SHARE),\n\
          or, if you have the share as a file, type its name or drag it here:"
     )?;
     let (h, payload) = s.get_page(io, Want::Share)?;
@@ -406,8 +431,8 @@ pub fn recover(args: &[String], io: &mut Io) -> Result<i32> {
         io.stdout,
         "{}\n\n\
          This will recover a file that was encrypted with keyshare. You need:\n\n  \
-         • the ciphertext: pages whose top line starts with KEYSHARE-2 CIPHERTEXT\n  \
-         • some of the shares: pages whose top line starts with KEYSHARE-2 SHARE\n    \
+         • the ciphertext: pages whose top line starts with KEYSHARE-3 CIPHERTEXT\n  \
+         • some of the shares: pages whose top line starts with KEYSHARE-3 SHARE\n    \
          (each share says how many are needed)\n\n\
          You can type the pages in, or load them if you have them as files.\n\
          Every line is checked as you type it, so mistakes are caught right away.\n\
@@ -431,7 +456,7 @@ pub fn recover(args: &[String], io: &mut Io) -> Result<i32> {
         io.stdout,
         "{}\n\n{} Shares {} are in: that's enough.\n\n\
          Now the ciphertext: the pages whose top line starts with\n\
-         KEYSHARE-2 CIPHERTEXT. It can be long. If you have it as a file\n\
+         KEYSHARE-3 CIPHERTEXT. It can be long. If you have it as a file\n\
          (on a USB stick, say), type the file's name or drag it here.\n\
          Otherwise, type its top line to start typing it in:",
         st.bold("Step 2 of 3: the ciphertext"),

@@ -1,12 +1,12 @@
-KEYSHARE-2: HOW TO RECOVER THE FILE WITHOUT THE PROGRAM
+KEYSHARE-3: HOW TO RECOVER THE FILE WITHOUT THE PROGRAM
 
 Notation. Bytes are numbered from 0. || joins byte strings end to end. "..." is ASCII
 text and \0 is a zero byte. u32(n) is the number n as 4 bytes, big-endian. H is SHA-512,
-and HMAC(key, msg) is HMAC-SHA-512. "The first 20 bits" of a hash are read most
+and HMAC(key, msg) is HMAC-SHA-512. "The first n bits" of a hash are read most
 significant bit first. ceil(y) rounds y up to a whole number.
 
 1. Characters. Each character is 5 bits, its position in 0123456789ABCDEFGHJKMNPQRSTVWXYZ
-   (read O as 0, and I and L as 1; ignore case, spaces and hyphens). Bits are packed into
+   (read O as 0, and I and L as 1; ignore case, spaces, hyphens and |). Bits are packed into
    bytes most significant bit first: 32 characters are 20 bytes, 8 characters are 5 bytes.
 
 2. Pages. A page is either the ciphertext or one share. Its header line, printed at the top
@@ -19,9 +19,13 @@ significant bit first. ceil(y) rounds y up to a whole number.
                 followed by P parity lines that allow damaged lines to be rebuilt
      CHECK=     a checksum of the header (see the end of this page)
    Below the header are numbered lines. Line i (i = 1, 2, ...) has 32 characters of data
-   d (20 bytes) and 4 check characters (20 bits). Let g be "C"||\0 on the ciphertext page
-   and "S"||x on share x (x as one byte). Use a line only if its check equals the first
-   20 bits of H("keyshare v2 line\0" || id || g || u32(i-1) || d).
+   d (20 bytes), 6 check characters (30 bits), a |, and 24 spare characters. Let g be
+   "C"||\0 on the ciphertext page and "S"||x on share x (x as one byte). Use a line only if
+   its check equals the first 30 bits of H("keyshare v3 line\0" || id || g || u32(i-1) || d).
+   The spare characters only correct typos. Read each pair of characters as 10 bits (the
+   first character high), an element of GF(2^10) modulo z^10+z^3+1. The 31 pairs of a line
+   are the values at 0, 1, ..., 30 of the polynomial of degree less than 19 through its
+   first 19 pairs (sections 3 and 4 work the same in this field).
 
 3. Field. GF(2^8): a byte is a polynomial in z with coefficients 0 or 1 (bit 7 is the
    coefficient of z^7), taken modulo z^8+z^4+z^3+z^2+1. Addition and subtraction are XOR.
@@ -39,7 +43,7 @@ significant bit first. ceil(y) rounds y up to a whole number.
    missing data line p is f_c(p). This is a Reed-Solomon code in its original evaluation
    form (most libraries use the generator-polynomial form and can't decode it). The checks
    mark the bad lines, so this interpolation is all the decoding needed. If a bad line
-   passes its check by chance (about 1 in a million), the file won't be authentic
+   passes its check by chance (about 1 in a billion), the file won't be authentic
    (section 6): then interpolate from a different k good lines, or find the bad line with
    Berlekamp-Welch decoding over all the good lines of the block.
 
@@ -61,6 +65,6 @@ significant bit first. ceil(y) rounds y up to a whole number.
    number and cutting the result to the length of C_q.
 
 Header check. CHECK= is 4 characters (20 bits): the first 20 bits of
-H("keyshare v2 header\0" || the header text before " CHECK=", in capitals with single
+H("keyshare v3 header\0" || the header text before " CHECK=", in capitals with single
 spaces, as printed).
 Program and source code: https://github.com/tmroeder/keyshare

@@ -5,15 +5,18 @@
 //! that is repeated at the bottom:
 //!
 //! ```text
-//! KEYSHARE-2 SHARE ID=7Q2M-K4XD X=3 N=5 T=3 BYTES=34 LINES=2+2 CHECK=R8VZ
-//! 1  0R4G 7HVX 2KQM ... (8 groups of 4)  QF2M
+//! KEYSHARE-3 SHARE ID=7Q2M-K4XD X=3 N=5 T=3 BYTES=34 LINES=2+3 CHECK=R8VZ
+//!  1  0R4G 7HVX 2KQM ... (8 groups of 4)  QF2M7X | AB12 CD34 ... (6 groups of 4)
 //! ...
 //! ```
 //!
-//! Every line ends with a 4-character checksum (20 bits of SHA-512 over the
-//! file id, the line number and the line's bytes), so a mistyped or faded line
-//! is caught on its own, and a line can't be mixed up with a line of another
-//! file or another position.
+//! Every line has a 6-character check (30 bits of SHA-512 over the file id,
+//! the line number and the line's bytes), so a mistyped or faded line is
+//! caught on its own, and a line can't be mixed up with a line of another
+//! file or another position. After the `|` come 24 spare characters: a
+//! Reed–Solomon code within the line (over GF(2^10), two characters per
+//! symbol), so that typos are corrected by typing a few of them. A line typed
+//! without typos needs none; each typo costs about four.
 //!
 //! **Error correction.** The lines are grouped into blocks of `K` data lines
 //! plus `P` parity lines (`LINES=K+P`). Within a block, byte column `c` of the
@@ -42,6 +45,24 @@ pub const CHARACTERS: &str =
 
 /// Bytes per line.
 pub const LINE_BYTES: usize = 20;
+/// Characters of a line before the `|` (data and check), and after it.
+pub use core::{LINE_CHARS, SPARE_CHARS};
+
+/// How many characters of a line were typed (after its number, if any).
+pub fn typed_chars(text: &str) -> usize {
+    core::typed_chars(text.as_bytes())
+}
+
+/// The text to offer for a line being typed. `pending` is what was typed for
+/// it so far that didn't check out; `input` continues it (more spare
+/// characters) when it is too short to be a whole line, and replaces it
+/// otherwise.
+pub fn continue_line(pending: Option<&str>, input: &str) -> String {
+    match pending {
+        Some(p) if typed_chars(input) < LINE_CHARS => format!("{p} {input}"),
+        _ => input.to_string(),
+    }
+}
 /// Default parity overhead, in percent of the data lines.
 pub const DEFAULT_PARITY_PERCENT: u32 = 25;
 /// Every block gets at least this many parity lines.
@@ -248,7 +269,8 @@ impl Header {
             "  keyshare decrypt --out FILE CIPHERTEXT SHARE...   (when all the files are at hand)".to_string(),
             "Or, in a web browser: open recover.html from the program's site (it works offline).".to_string(),
             CHARACTERS.to_string(),
-            "Without the program: see \"KEYSHARE-2: how to recover the file\" (keyshare spec).".to_string(),
+            "Type each line up to the |. The characters after it fix typos; type them only if a line doesn't check out.".to_string(),
+            "Without the program: see \"KEYSHARE-3: how to recover the file\" (keyshare spec).".to_string(),
         ]
     }
 }
@@ -256,7 +278,7 @@ impl Header {
 fn header_error(e: core::HeaderError) -> Error {
     Error::Format(
         match e {
-            core::HeaderError::NotHeader => "not a KEYSHARE-2 header",
+            core::HeaderError::NotHeader => "not a KEYSHARE-3 header",
             core::HeaderError::BadField => "header: a field is missing, extra or malformed",
             core::HeaderError::OutOfRange => "header: values out of range",
             core::HeaderError::Checksum => "header checksum mismatch (a typo, or a damaged line)",
@@ -437,7 +459,7 @@ pub fn encode(header: &Header, payload: &[u8]) -> String {
     s
 }
 
-/// True if `text` looks like a KEYSHARE-2 file.
+/// True if `text` looks like a KEYSHARE-3 file.
 pub fn is_armored(text: &str) -> bool {
     text.lines()
         .any(|l| core::is_header_line(l.trim_start().as_bytes()))
@@ -473,7 +495,7 @@ pub fn decode(text: &str) -> Result<Decoded> {
         }
         Err(core::Error::NoHeader(e)) => Err(match e {
             Some(e) => header_error(e),
-            None => Error::Format("no KEYSHARE-2 header line".into()),
+            None => Error::Format("no KEYSHARE-3 header line".into()),
         }),
         Err(core::Error::HeadersDisagree) => format_err("the two header lines disagree"),
         Err(core::Error::TooFewLines { have, need }) => Err(Error::Unrecoverable(format!(
@@ -698,9 +720,9 @@ mod tests {
         let h = header(80, 14);
         let p = payload(80, 4);
         let text = encode(&h, &p);
-        let broken = text.replacen("KEYSHARE-2 SHARE ID=", "KEYSHARE-2 SHARE ID=Z", 1);
+        let broken = text.replacen("KEYSHARE-3 SHARE ID=", "KEYSHARE-3 SHARE ID=Z", 1);
         assert_eq!(&*decode(&broken).unwrap().payload, &p);
-        let both = text.replace("KEYSHARE-2 SHARE ID=", "KEYSHARE-2 SHARE ID=Z");
+        let both = text.replace("KEYSHARE-3 SHARE ID=", "KEYSHARE-3 SHARE ID=Z");
         assert!(decode(&both).is_err());
     }
 
