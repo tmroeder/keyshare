@@ -74,7 +74,9 @@ significant bit first. ceil(y) rounds y up to a whole number.
    before tag); otherwise a share or a line is wrong (try other shares or lines). Split C
    into 16-byte blocks C_0, C_1, ... (the last may be shorter). Plaintext block q is
    C_q XOR AES-256-Encrypt(E, V + q mod 2^128), reading V + q as a 16-byte big-endian
-   number and cutting the result to the length of C_q.
+   number and cutting the result to the length of C_q. (The 2 in KSC2 and in these labels
+   is the version of the encrypted payload, unchanged since format 2; the 3 in KEYSHARE-3
+   is the version of the printed pages.)
 
 Header check. CHECK= is 4 characters (20 bits): the first 20 bits of
 H(\"keyshare v3 header\\0\" || the header text before \" CHECK=\", in capitals with single
@@ -135,7 +137,9 @@ The file is authentic only if <i>tag</i> = HMAC(<i>A</i>, <code>"keyshare v2: co
 otherwise a share or a line is wrong (try other shares or lines). Split <i>C</i> into 16-byte blocks <i>C</i><sub>0</sub>, <i>C</i><sub>1</sub>, &hellip;
 (the last may be shorter). Plaintext block <i>q</i> is
 <div class="d"><i>C<sub>q</sub></i> XOR AES-256-Encrypt(<i>E</i>, <i>V</i> + <i>q</i> mod 2<sup>128</sup>),</div>
-reading <i>V</i> + <i>q</i> as a 16-byte big-endian number and cutting the result to the length of <i>C<sub>q</sub></i>.</li>
+reading <i>V</i> + <i>q</i> as a 16-byte big-endian number and cutting the result to the length of <i>C<sub>q</sub></i>.
+(The 2 in <code>KSC2</code> and in these labels is the version of the encrypted payload, unchanged since format 2;
+the 3 in <code>KEYSHARE-3</code> is the version of the printed pages.)</li>
 </ol>
 <p><b>Header check.</b> <code>CHECK=</code> is 4 characters (20 bits): the first 20 bits of H(<code>"keyshare v3 header\0"</code> &#8214; the header text before
 <code>" CHECK="</code>, in capitals with single spaces, as printed).<br>
