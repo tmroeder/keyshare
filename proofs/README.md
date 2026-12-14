@@ -10,8 +10,9 @@ explains all of them in ordinary mathematical notation (source:
 | `V2/` | The mathematics of format 2 (this Rust keyshare). | plain Lean 4 (no Mathlib) |
 | `aeneas/` | The Rust code itself (`../core`), translated to Lean by Aeneas. | Lean + Aeneas library + Mathlib |
 
-`V1` and `V2` build with `lake build` here (Lean 4.28; they also build on
-4.36, the version the Aeneas library uses). Every theorem uses only Lean's
+`V1` and `V2` build with `lake build` here. Both projects use the same Lean
+(4.36.0-rc2, set in `lean-toolchain` and `aeneas/lean-toolchain`), the
+version the pinned Aeneas revision requires; change them together. Every theorem uses only Lean's
 standard axioms (`propext`, `Classical.choice`, `Quot.sound`), with no
 `sorry`.
 
