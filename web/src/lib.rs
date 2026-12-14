@@ -305,6 +305,25 @@ pub unsafe extern "C" fn collector_offer(c: i32, index: usize, ptr: *const u8, l
     })
 }
 
+/// The line (0-based) that a refused typed line checks out as, trying
+/// every line number, or -1 if none; nothing is stored. The page asks
+/// before offering it as that line.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn collector_locate(c: i32, ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: passed on.
+    let line = unsafe { input(ptr, len) };
+    with(|s| {
+        let Some(Some(col)) = s.collectors.get(c as usize) else { return -3 };
+        match text::locate(&Crypto, col, line) {
+            Some(i) => i as i32,
+            None => -1,
+        }
+    })
+}
+
 /// How many characters of a typed line count (after its number, if any):
 /// 38 make a line, and up to 24 spare characters follow.
 ///

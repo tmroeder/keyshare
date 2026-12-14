@@ -169,7 +169,16 @@ const body = (f, n) => lines(f).find((l) => l.trim().startsWith(n + " ")).trim()
   await p.click("#c-type");
   await p.type("#hdr", hdr("vault.share2.txt"));
   check(p.text().includes("Line 1") && !p.text().includes("Skipped"), "a restarted page asks for its lines again");
-  for (const n of [1, 2]) await p.type("#ln", body("vault.share2.txt", n));
+  // Another line, typed without its number: offered, not saved until asked.
+  const l4 = body("vault.share2.txt", 4).split(" | ")[0].replace(/ /g, "");
+  const k4 = await p.keys("#ln", l4);
+  check(k4 === 38 && !p.$("#other").hidden && p.text().includes("matches line 4") && p.text().includes("Line 1")
+    && !p.doc.querySelectorAll(".linemap i")[3].className.includes("read"), "another line is recognised and offered, not saved");
+  await p.click("#otheryes");
+  check(p.text().includes("That was line 4") && p.text().includes("Line 1"), "saved as the other line when asked");
+  await p.type("#ln", l4);
+  check(p.text().includes("already typed") && p.$("#otheryes").hidden, "a line already typed is pointed out");
+  await p.type("#ln", body("vault.share2.txt", 1));
   check(p.text().includes("Share 2 is complete"), "restarted page completes");
 
   // A share can be set aside after a failed attempt.

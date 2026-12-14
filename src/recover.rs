@@ -265,9 +265,11 @@ fn type_lines(io: &mut Io, st: Style, h: &Header) -> Result<Option<(Zeroizing<Ve
          Now type the numbered lines, one at a time, up to the | on each line. You\n\
          can leave out the spaces, and upper or lower case both work. If a line\n\
          doesn't check out, you'll be asked for some of the characters after its |,\n\
-         which fix typos. If a line is smudged or unreadable, just press Enter to\n\
-         skip it: the page has spare lines to make up for it. You won't always\n\
-         need every line; it stops as soon as it has enough.\n",
+         which fix typos. If a few characters are smudged, type the line anyway\n\
+         with your best guess: those characters fix mistakes too. Press Enter to\n\
+         skip a line only if you can't read most of it: the page has spare lines\n\
+         to make up for it. You won't always need every line; it stops as soon as\n\
+         it has enough.\n",
         st.tick(),
         h.description()
     )?;
@@ -310,7 +312,12 @@ fn type_lines(io: &mut Io, st: Style, h: &Header) -> Result<Option<(Zeroizing<Ve
                 }
                 let prev = pending.take().filter(|(j, _)| *j == i).map(|(_, p)| p);
                 let text = armor::continue_line(prev.as_deref(), &t);
-                match c.offer(i, &text) {
+                let result = c.offer(i, &text);
+                let found = match result {
+                    LineResult::ChecksumMismatch => c.locate(&text),
+                    _ => None,
+                };
+                match result {
                     LineResult::Accepted(j) if j == i => writeln!(io.stdout, "  {}", st.tick())?,
                     LineResult::Accepted(j) => writeln!(
                         io.stdout,
@@ -328,6 +335,34 @@ fn type_lines(io: &mut Io, st: Style, h: &Header) -> Result<Option<(Zeroizing<Ve
                              then a group of 6, before the |. Retype it, or press Enter to skip it.",
                             st.cross()
                         )?
+                    }
+                    LineResult::ChecksumMismatch if found.is_some_and(|j| c.has(j)) => {
+                        let j = found.unwrap_or(i);
+                        writeln!(
+                            io.stdout,
+                            "  {} That is line {}, which you have already typed. This one is line {}.",
+                            st.cross(),
+                            j + 1,
+                            i + 1
+                        )?
+                    }
+                    LineResult::ChecksumMismatch if found.is_some() => {
+                        let j = found.unwrap_or(i);
+                        let yes = ask(
+                            io,
+                            &format!(
+                                "  That isn't line {}, but it matches line {}. Did you mean line {}? [Y/n] ",
+                                i + 1,
+                                j + 1,
+                                j + 1
+                            ),
+                        )?;
+                        if yes.is_empty() || yes.eq_ignore_ascii_case("y") || yes.eq_ignore_ascii_case("yes") {
+                            c.offer(j, &text);
+                            writeln!(io.stdout, "  {} Saved it as line {}.", st.tick(), j + 1)?
+                        } else {
+                            writeln!(io.stdout, "  Not saved. Type line {} again, or press Enter to skip it.", i + 1)?
+                        }
                     }
                     LineResult::ChecksumMismatch => {
                         if armor::typed_chars(&text) < armor::LINE_CHARS + armor::SPARE_CHARS {

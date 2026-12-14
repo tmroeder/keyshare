@@ -557,7 +557,12 @@ pub fn transcribe(io: &mut Io) -> Result<(Header, Zeroizing<Vec<u8>>, Report)> {
                 }
                 let prev = pending.take().filter(|(j, _)| *j == i).map(|(_, p)| p);
                 let text = armor::continue_line(prev.as_deref(), t);
-                match c.offer(i, &text) {
+                let result = c.offer(i, &text);
+                let found = match result {
+                    LineResult::ChecksumMismatch => c.locate(&text),
+                    _ => None,
+                };
+                match result {
                     LineResult::Accepted(j) if j == i => writeln!(io.stdout, "  ok")?,
                     LineResult::Accepted(j) => {
                         writeln!(io.stdout, "  that was line {}; saved it", j + 1)?
@@ -568,6 +573,26 @@ pub fn transcribe(io: &mut Io) -> Result<(Header, Zeroizing<Vec<u8>>, Report)> {
                             io.stdout,
                             "  expected 32 data characters and 6 check characters (then, if asked, the characters after the |). Retype it, or press Enter to skip."
                         )?
+                    }
+                    LineResult::ChecksumMismatch if found.is_some_and(|j| c.has(j)) => writeln!(
+                        io.stdout,
+                        "  that is line {}, already typed; this one is line {}",
+                        found.unwrap_or(i) + 1,
+                        i + 1
+                    )?,
+                    LineResult::ChecksumMismatch if found.is_some() => {
+                        let j = found.unwrap_or(i);
+                        let yes = read_line(
+                            io,
+                            &format!("  not line {}, but it matches line {}. Save it as line {}? [Y/n] ", i + 1, j + 1, j + 1),
+                        )?;
+                        let yes = yes.trim();
+                        if yes.is_empty() || yes.eq_ignore_ascii_case("y") || yes.eq_ignore_ascii_case("yes") {
+                            c.offer(j, &text);
+                            writeln!(io.stdout, "  saved as line {}", j + 1)?
+                        } else {
+                            writeln!(io.stdout, "  not saved")?
+                        }
                     }
                     LineResult::ChecksumMismatch => {
                         if armor::typed_chars(&text) < armor::LINE_CHARS + armor::SPARE_CHARS {

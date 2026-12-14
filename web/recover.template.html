@@ -114,6 +114,8 @@ class Engine {
     const r = this.call(this.x.collector_offer, text.trim(), c, index);
     return r >= 0 ? r : r === -1 ? "malformed" : "mismatch";
   }
+  /** The line (0-based) a refused line checks out as, trying every line number, or -1. Nothing is saved. */
+  locate(c, text) { return this.call(this.x.collector_locate, text.trim(), c); }
   /** How many characters of a typed line count (38 make a line, then up to 24 spares). */
   typedChars(text) { return this.call(this.x.typed_chars, text); }
   skip(c, index) { this.x.collector_skip(c, index); }
@@ -224,7 +226,9 @@ function welcome() {
       </ul>
       <p>You can type the pages in, or open them if you have them as files.
       Every line is checked as you type it, so mistakes are caught straight away.
-      If a line is smudged or unreadable, you can skip it: the pages have spare lines.</p>
+      If a few characters of a line are smudged, type it anyway with your best guess:
+      each line has spare characters after its <b>|</b> that fix mistakes.
+      Skip a line only if you can't read most of it: the pages have spare lines for that.</p>
       ${HOSTED
         ? `<div class="msg bad">This page is being shown by a web site, not opened from a file on this computer.
            Whoever runs that site controls the page, and can see what you type and the file you recover.
@@ -371,6 +375,7 @@ function typeLines(want, c, h, feedback = null) {
       <p class="muted">Type each line as it appears after its number, up to the <b>|</b>: eight groups of four characters and a group of six.
       Spaces and capitals don't matter. The line is checked as you type and saved as soon as it is right.
       If it doesn't check out, keep going with the characters after the <b>|</b>: they fix typos, and it stops as soon as the line is right.
+      If a few characters are smudged, guess them and carry on; skip the line only if you can't read most of it.
       You won't always need every line; this stops as soon as it has enough.</p>
       ${lineMap(c, n)}
       <p class="muted">${left} more good line${left === 1 ? "" : "s"} needed · line ${n + 1} of ${h.total}</p>
@@ -379,6 +384,8 @@ function typeLines(want, c, h, feedback = null) {
         placeholder="XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX  XXXXXX | XXXX XXXX …">
       <div class="muted" id="count" aria-live="off"></div>
       <div class="msg ${feedback ? feedback.kind : ""}" id="msg">${feedback ? esc(feedback.text) : ""}</div>
+      <div class="msg" id="other" hidden><span id="othertext"></span>
+        <div class="row"><button class="primary" id="otheryes"></button></div></div>
       <div class="row">
         <button class="primary" id="ok">Save this line</button>
         <button id="skip">I can't read this line</button>
@@ -389,13 +396,32 @@ function typeLines(want, c, h, feedback = null) {
   const saved = (r) => r === n
     ? typeLines(want, c, h, { kind: "good", text: `✓ Line ${n + 1} saved.` })
     : typeLines(want, c, h, { kind: "good", text: `✓ That was line ${r + 1}, not line ${n + 1}. It has been saved as line ${r + 1}.` });
+  // A line that checks out as another line, typed without its number:
+  // offered, never saved without asking.
+  const other = (text) => {
+    const r = E.locate(c, text);
+    const box = $("#other");
+    if (r < 0) { box.hidden = true; return false; }
+    box.hidden = false;
+    const seen = E.status(c)[r] === 1;
+    box.className = seen ? "msg bad" : "msg";
+    $("#othertext").textContent = seen
+      ? `That is line ${r + 1}, which you have already typed. This one is line ${n + 1}.`
+      : `That isn't line ${n + 1}, but it matches line ${r + 1}. Did you mean line ${r + 1}?`;
+    $("#otheryes").hidden = seen;
+    $("#otheryes").textContent = `Yes, save it as line ${r + 1}`;
+    $("#otheryes").onclick = () => { E.offer(c, r, text); saved(r); };
+    return true;
+  };
   // Checked as it is typed: saved as soon as it checks out.
   const progress = () => {
     const text = $("#ln").value;
     const k = E.typedChars(text);
+    $("#other").hidden = true;
     if (k >= LINE) {
       const r = E.offer(c, n, text);
       if (typeof r === "number") return saved(r);
+      if (other(text)) { $("#count").textContent = ""; return; }
     }
     $("#count").textContent = k < LINE ? `${k} of ${LINE} characters`
       : k < LINE + SPARE ? `Doesn't check out yet: keep typing the characters after the | (${k - LINE} of ${SPARE})`
@@ -407,6 +433,7 @@ function typeLines(want, c, h, feedback = null) {
     const r = E.offer(c, n, text);
     const k = E.typedChars(text);
     if (typeof r === "number") return saved(r);
+    if (r === "mismatch" && other(text)) { $("#msg").textContent = ""; return; }
     $("#msg").className = "msg bad";
     if (r === "malformed" && k < LINE) {
       $("#msg").textContent = `That isn't a whole line: each line has 8 groups of 4 characters, then a group of 6, before the |. Check it and fix it, or choose “I can't read this line”.`;

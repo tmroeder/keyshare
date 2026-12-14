@@ -381,6 +381,17 @@ impl Collector {
         }
     }
 
+    /// The line (0-based) that a refused text checks out as, trying every
+    /// line number; nothing is stored. Ask before offering it as that line.
+    pub fn locate(&self, text: &str) -> Option<usize> {
+        core::locate(&RustCrypto, &self.inner, text.as_bytes())
+    }
+
+    /// Whether line `index` (0-based) has been accepted.
+    pub fn has(&self, index: usize) -> bool {
+        self.inner.present.get(index).copied().unwrap_or(false)
+    }
+
     /// Marks a line as unreadable.
     pub fn skip(&mut self, index: usize) {
         core::skip(&mut self.inner, index)
@@ -775,6 +786,39 @@ mod tests {
         c.offer(5, body[5]);
         assert_eq!(c.next(), Next::Done);
         assert_eq!(&*c.finish().unwrap().0, &p);
+    }
+
+    #[test]
+    fn collector_locates_another_line_without_storing_it() {
+        let h = header(100, 60); // 5 data, 3 parity
+        let p = payload(100, 6);
+        let text = encode(&h, &p);
+        let body: Vec<&str> = text
+            .lines()
+            .filter(|l| l.trim().chars().next().is_some_and(|c| c.is_ascii_digit()))
+            .collect();
+        // Line 4's characters, without its number, offered as line 1.
+        let bare = body[3].trim().split_once(char::is_whitespace).unwrap().1;
+        let bare = bare.split('|').next().unwrap().trim();
+        let mut c = Collector::new(h);
+        assert_eq!(c.offer(0, bare), LineResult::ChecksumMismatch);
+        assert_eq!(c.locate(bare), Some(3));
+        assert!(!c.has(3));
+        // With a wrong number in front, and with a typo fixed by spares.
+        assert_eq!(c.locate(&format!("7 {bare}")), Some(3));
+        let spares = body[3].split('|').nth(1).unwrap();
+        let typo = format!("{}{}", if bare.starts_with('Z') { "Y" } else { "Z" }, &bare[1..]);
+        assert_eq!(c.locate(&typo), None);
+        assert_eq!(c.locate(&format!("{typo} {spares}")), Some(3));
+        // Offered at the index found, it is stored there.
+        assert_eq!(c.offer(3, bare), LineResult::Accepted(3));
+        assert!(c.has(3));
+        // A line of another file.
+        let h2 = Header::new(Kind::Share { x: 3, n: 5, t: 3 }, [9, 9, 9, 9, 9], 100, 60).unwrap();
+        let other = encode(&h2, &payload(100, 6));
+        let foreign = other.lines().find(|l| l.trim().starts_with("4 ")).unwrap();
+        let foreign = foreign.trim()[2..].split('|').next().unwrap();
+        assert_eq!(c.locate(foreign), None);
     }
 
     #[test]

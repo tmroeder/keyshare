@@ -1064,6 +1064,59 @@ pub fn offer<H: Hash>(hash: &H, c: &mut Collector, index: usize, input: &[u8]) -
     if any { LineResult::ChecksumMismatch } else { LineResult::Malformed }
 }
 
+/// The first line, counting from 0, whose check matches `cand`.
+fn match_any<H: Hash>(hash: &H, c: &Collector, cand: Option<(Vec<u8>, u32)>) -> Option<usize> {
+    match cand {
+        Some((line, check)) => {
+            let total = c.present.len();
+            let mut i = 0;
+            while i < total {
+                if line_check(hash, &c.header, i, &line) == check {
+                    return Some(i);
+                }
+                i += 1;
+            }
+            None
+        }
+        None => None,
+    }
+}
+
+/// The line that `input` checks out as, whatever its number: for a line
+/// that [`offer`] refused because it isn't the line asked for and has no
+/// printed number (or a wrong one). Nothing is stored. Trying every line
+/// gives a wrong line that many more chances to pass its 30-bit check by
+/// chance, so the caller asks before storing it (with [`offer`] at the
+/// index found); a wrong line that is stored anyway is corrected by the
+/// block's spare lines or caught by the MAC.
+pub fn locate<H: Hash>(hash: &H, c: &Collector, input: &[u8]) -> Option<usize> {
+    let r = readings(input);
+    let mut cands: Vec<Vec<u8>> = Vec::new();
+    match r.after {
+        Some(chars) => cands.push(chars),
+        None => {}
+    }
+    match r.whole {
+        Some(chars) => cands.push(chars),
+        None => {}
+    }
+    let mut j = 0;
+    while j < cands.len() {
+        match match_any(hash, c, direct_line(&cands[j])) {
+            Some(i) => return Some(i),
+            None => {}
+        }
+        if cands[j].len() > LINE_CHARS {
+            match match_any(hash, c, rebuild_line(&cands[j])) {
+                Some(i) => return Some(i),
+                None => {}
+            }
+        }
+        j += 1;
+    }
+    None
+}
+
 /// Marks line `index` as unreadable.
 pub fn skip(c: &mut Collector, index: usize) {
     if index < c.unavailable.len() {
