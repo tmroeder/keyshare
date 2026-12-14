@@ -162,10 +162,15 @@ pub(crate) fn write_file(path: &str, data: &[u8], force: bool) -> Result<()> {
         .to_string_lossy();
     let mut attempt = 0u32;
     let (tmp, f) = loop {
-        let tmp = dir.join(format!(".{name}.keyshare-{}-{attempt}.tmp", std::process::id()));
+        let tmp = dir.join(format!(
+            ".{name}.keyshare-{}-{attempt}.tmp",
+            std::process::id()
+        ));
         match create_new_0600(&tmp) {
             Ok(f) => break (tmp, f),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 100 => attempt += 1,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 100 => {
+                attempt += 1
+            }
             Err(e) => return Err(Error::Invalid(format!("{}: {e}", tmp.display()))),
         }
     };
@@ -584,10 +589,18 @@ pub fn transcribe(io: &mut Io) -> Result<(Header, Zeroizing<Vec<u8>>, Report)> {
                         let j = found.unwrap_or(i);
                         let yes = read_line(
                             io,
-                            &format!("  not line {}, but it matches line {}. Save it as line {}? [Y/n] ", i + 1, j + 1, j + 1),
+                            &format!(
+                                "  not line {}, but it matches line {}. Save it as line {}? [Y/n] ",
+                                i + 1,
+                                j + 1,
+                                j + 1
+                            ),
                         )?;
                         let yes = yes.trim();
-                        if yes.is_empty() || yes.eq_ignore_ascii_case("y") || yes.eq_ignore_ascii_case("yes") {
+                        if yes.is_empty()
+                            || yes.eq_ignore_ascii_case("y")
+                            || yes.eq_ignore_ascii_case("yes")
+                        {
                             c.offer(j, &text);
                             writeln!(io.stdout, "  saved as line {}", j + 1)?
                         } else {

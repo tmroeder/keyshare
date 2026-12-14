@@ -113,7 +113,9 @@ pub fn split_shamir(secret: &[u8], t: usize, n: usize, rng: &mut dyn Random) -> 
     }
     let mut coeffs = Zeroizing::new(vec![0u8; core::shamir_random_len(secret.len(), t)]);
     rng.fill(&mut coeffs)?;
-    Ok(wrap(core::split_shamir(secret, &coeffs, t, n).map_err(error)?))
+    Ok(wrap(
+        core::split_shamir(secret, &coeffs, t, n).map_err(error)?,
+    ))
 }
 
 /// The result of combining shares.

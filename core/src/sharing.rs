@@ -107,7 +107,12 @@ fn with_header(prefix: &[u8], data: &[u8]) -> Vec<u8> {
 /// Splits `secret` into `n` Shamir shares, any `t` of which recover it.
 /// `coeffs` must hold [`shamir_random_len`] uniformly random bytes. Share `j`
 /// (from 0) has evaluation point `j + 1`.
-pub fn split_shamir(secret: &[u8], coeffs: &[u8], t: usize, n: usize) -> Result<Vec<Vec<u8>>, Error> {
+pub fn split_shamir(
+    secret: &[u8],
+    coeffs: &[u8],
+    t: usize,
+    n: usize,
+) -> Result<Vec<Vec<u8>>, Error> {
     if t == 0 {
         return Err(Error::ZeroThreshold);
     }
@@ -324,7 +329,14 @@ fn column(ys: &[u8], n: usize, width: usize, i: usize) -> Vec<u8> {
 /// Decodes byte position `i` with Berlekamp–Welch: returns the secret byte,
 /// and marks in `bad` the points of shares that disagree with the decoded
 /// polynomial.
-fn decode_column(xs: &[u8], ys: &[u8], width: usize, i: usize, t: usize, bad: &mut [bool; 256]) -> Option<u8> {
+fn decode_column(
+    xs: &[u8],
+    ys: &[u8],
+    width: usize,
+    i: usize,
+    t: usize,
+    bad: &mut [bool; 256],
+) -> Option<u8> {
     let mut col = column(ys, xs.len(), width, i);
     let mut f = match berlekamp_welch(xs, &col, t) {
         Some(f) => f,
@@ -384,7 +396,12 @@ fn decode(xs: &[u8], ys: &[u8], t: usize, width: usize) -> Result<Combined, Erro
 }
 
 /// Combines `n` threshold shares of length `len` (headers already checked).
-fn combine_shamir(bytes: &[u8], n: usize, len: usize, threshold: Option<usize>) -> Result<Combined, Error> {
+fn combine_shamir(
+    bytes: &[u8],
+    n: usize,
+    len: usize,
+    threshold: Option<usize>,
+) -> Result<Combined, Error> {
     let xs = match points(bytes, n, len) {
         Ok(xs) => xs,
         Err(e) => return Err(e),
@@ -415,7 +432,12 @@ fn combine_shamir(bytes: &[u8], n: usize, len: usize, threshold: Option<usize>) 
 }
 
 /// Combines `n` XOR shares of length `len` (headers already checked).
-fn combine_xor(bytes: &[u8], n: usize, len: usize, threshold: Option<usize>) -> Result<Combined, Error> {
+fn combine_xor(
+    bytes: &[u8],
+    n: usize,
+    len: usize,
+    threshold: Option<usize>,
+) -> Result<Combined, Error> {
     match threshold {
         Some(t) => {
             if n < t {

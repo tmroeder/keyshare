@@ -296,7 +296,9 @@ pub unsafe extern "C" fn collector_offer(c: i32, index: usize, ptr: *const u8, l
     // SAFETY: passed on.
     let line = unsafe { input(ptr, len) };
     with(|s| {
-        let Some(Some(col)) = s.collectors.get_mut(c as usize) else { return -3 };
+        let Some(Some(col)) = s.collectors.get_mut(c as usize) else {
+            return -3;
+        };
         match text::offer(&Crypto, col, index, line) {
             text::LineResult::Accepted(i) => i as i32,
             text::LineResult::Malformed => -1,
@@ -316,7 +318,9 @@ pub unsafe extern "C" fn collector_locate(c: i32, ptr: *const u8, len: usize) ->
     // SAFETY: passed on.
     let line = unsafe { input(ptr, len) };
     with(|s| {
-        let Some(Some(col)) = s.collectors.get(c as usize) else { return -3 };
+        let Some(Some(col)) = s.collectors.get(c as usize) else {
+            return -3;
+        };
         match text::locate(&Crypto, col, line) {
             Some(i) => i as i32,
             None => -1,
@@ -350,7 +354,9 @@ pub extern "C" fn collector_skip(c: i32, index: usize) {
 #[unsafe(no_mangle)]
 pub extern "C" fn collector_next(c: i32) -> i32 {
     with(|s| {
-        let Some(Some(col)) = s.collectors.get(c as usize) else { return -3 };
+        let Some(Some(col)) = s.collectors.get(c as usize) else {
+            return -3;
+        };
         match text::next(col) {
             text::Next::Line(i) => i as i32,
             text::Next::Done => -1,
@@ -395,7 +401,9 @@ pub extern "C" fn collector_status(c: i32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn collector_needed(c: i32) -> usize {
     with(|s| {
-        let Some(Some(col)) = s.collectors.get(c as usize) else { return 0 };
+        let Some(Some(col)) = s.collectors.get(c as usize) else {
+            return 0;
+        };
         let h = &col.header;
         let (bytes, k, p) = (h.bytes, h.k, h.p);
         (0..fec::blocks(bytes, k))
@@ -417,13 +425,26 @@ pub extern "C" fn collector_needed(c: i32) -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn collector_finish(c: i32) -> i32 {
     with(|s| {
-        let Some(slot) = s.collectors.get_mut(c as usize) else { return -3 };
-        let Some(mut col) = slot.take() else { return -3 };
+        let Some(slot) = s.collectors.get_mut(c as usize) else {
+            return -3;
+        };
+        let Some(mut col) = slot.take() else {
+            return -3;
+        };
         match text::finish(&col) {
             Ok(d) => {
                 let header = std::mem::replace(
                     &mut col.header,
-                    text::Header { share: false, x: 0, n: 0, t: 0, id: Vec::new(), bytes: 0, k: 0, p: 0 },
+                    text::Header {
+                        share: false,
+                        x: 0,
+                        n: 0,
+                        t: 0,
+                        id: Vec::new(),
+                        bytes: 0,
+                        k: 0,
+                        p: 0,
+                    },
                 );
                 col.lines.zeroize();
                 store_page(s, header, d.payload)
@@ -464,7 +485,9 @@ pub unsafe extern "C" fn read_file(ptr: *const u8, len: usize) -> i32 {
                 text::Error::HeadersDisagree => {
                     "the two KEYSHARE-3 lines in this file disagree".into()
                 }
-                text::Error::Fec(fe) => format!("too much of this page is damaged: {}", fec_error(&fe)),
+                text::Error::Fec(fe) => {
+                    format!("too much of this page is damaged: {}", fec_error(&fe))
+                }
                 text::Error::TooFewLines { have, need } => format!(
                     "too much of this page is missing: it has {have} numbered lines and needs at least {need}"
                 ),
@@ -506,7 +529,12 @@ pub extern "C" fn page_drop(p: i32) {
 pub unsafe extern "C" fn recover(ciphertext: i32, ptr: *const u8, len: usize) -> i32 {
     // SAFETY: passed on.
     let raw = unsafe { input(ptr, len) };
-    let hs: Vec<i32> = raw.as_chunks::<4>().0.iter().map(|c| i32::from_le_bytes(*c)).collect();
+    let hs: Vec<i32> = raw
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| i32::from_le_bytes(*c))
+        .collect();
     with(|s| {
         let Some(Some(ct)) = s.pages.get(ciphertext as usize) else {
             s.info = error_json("no ciphertext");
@@ -592,10 +620,18 @@ mod tests {
         let share1 = [sharing::THRESHOLD, 1, 9, 8, 7, 6];
         let good = page(1, &share1);
         // SAFETY: the pointer and length are those of `good`.
-        assert!(unsafe { read_file(good.as_ptr(), good.len()) } >= 0, "{}", info());
+        assert!(
+            unsafe { read_file(good.as_ptr(), good.len()) } >= 0,
+            "{}",
+            info()
+        );
         let bad = page(2, &share1);
         // SAFETY: the pointer and length are those of `bad`.
         assert_eq!(unsafe { read_file(bad.as_ptr(), bad.len()) }, -1);
-        assert!(info().contains("says it is share 2, but the share inside it is share 1"), "{}", info());
+        assert!(
+            info().contains("says it is share 2, but the share inside it is share 1"),
+            "{}",
+            info()
+        );
     }
 }

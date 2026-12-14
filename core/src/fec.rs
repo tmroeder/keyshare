@@ -31,7 +31,11 @@ pub enum Error {
     /// number of lines.
     BadLayout,
     /// Block `block` has only `have` read lines and needs `need`.
-    TooFewLines { block: usize, have: usize, need: usize },
+    TooFewLines {
+        block: usize,
+        have: usize,
+        need: usize,
+    },
     /// Block `block` has too many wrong lines to correct.
     TooManyErrors { block: usize },
 }
@@ -182,7 +186,14 @@ fn column(ys: &[u8], n: usize, c: usize) -> Vec<u8> {
 
 /// Decodes byte column `c` with Berlekamp–Welch: writes the values at
 /// `0 .. kb` into `rows` and marks in `wrong` the read lines that disagree.
-fn decode_column(xs: &[u8], ys: &[u8], kb: usize, c: usize, rows: &mut [u8], wrong: &mut [bool; 256]) -> bool {
+fn decode_column(
+    xs: &[u8],
+    ys: &[u8],
+    kb: usize,
+    c: usize,
+    rows: &mut [u8],
+    wrong: &mut [bool; 256],
+) -> bool {
     let mut col = column(ys, xs.len(), c);
     let mut f = match berlekamp_welch(xs, &col, kb) {
         Some(f) => f,
@@ -274,7 +285,11 @@ fn decode_one(
     let start = b * (k + p);
     let xs = read_positions(present, start, kb + p);
     if xs.len() < kb {
-        return Err(Error::TooFewLines { block: b, have: xs.len(), need: kb });
+        return Err(Error::TooFewLines {
+            block: b,
+            have: xs.len(),
+            need: kb,
+        });
     }
     let mut ys = read_lines(lines, start, &xs);
     let r = decode_block(&xs, &ys, kb, b, start, out, corrected);
@@ -285,12 +300,19 @@ fn decode_one(
 /// Decodes the payload of `bytes` bytes from its lines, `k` data and `p`
 /// parity lines per block. `present[i]` says whether line `i` was read; the
 /// contents of the other lines are ignored.
-pub fn decode(lines: &[u8], present: &[bool], bytes: usize, k: usize, p: usize) -> Result<Decoded, Error> {
+pub fn decode(
+    lines: &[u8],
+    present: &[bool],
+    bytes: usize,
+    k: usize,
+    p: usize,
+) -> Result<Decoded, Error> {
     if !layout_ok(bytes, k, p) {
         return Err(Error::BadLayout);
     }
     let total = total_lines(bytes, k, p);
-    if present.len() != total || lines.len() / LINE_BYTES != total || lines.len() % LINE_BYTES != 0 {
+    if present.len() != total || lines.len() / LINE_BYTES != total || lines.len() % LINE_BYTES != 0
+    {
         return Err(Error::BadLayout);
     }
     let mut out: Vec<u8> = Vec::new();
@@ -328,12 +350,19 @@ mod tests {
     use alloc::vec;
 
     fn payload(n: usize) -> Vec<u8> {
-        (0..n).map(|i| (i as u8).wrapping_mul(31).wrapping_add(7)).collect()
+        (0..n)
+            .map(|i| (i as u8).wrapping_mul(31).wrapping_add(7))
+            .collect()
     }
 
     #[test]
     fn round_trip_with_erasures() {
-        for (n, k, p) in [(1usize, 1usize, 2usize), (34, 2, 2), (400, 20, 3), (4000, 30, 5)] {
+        for (n, k, p) in [
+            (1usize, 1usize, 2usize),
+            (34, 2, 2),
+            (400, 20, 3),
+            (4000, 30, 5),
+        ] {
             let pl = payload(n);
             let lines = encode(&pl, k, p).ok_or(()).unwrap();
             let total = total_lines(n, k, p);

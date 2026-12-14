@@ -185,7 +185,13 @@ pub fn equal(a: &[u8], b: &[u8]) -> bool {
 
 /// Encrypts `plaintext` under the 32 bytes of key `material`, with the given
 /// 5-byte file `id` and 16-byte `iv` (both random, from the caller).
-pub fn seal<P: Primitives>(p: &P, plaintext: &[u8], material: &[u8], id: &[u8], iv: &[u8]) -> Vec<u8> {
+pub fn seal<P: Primitives>(
+    p: &P,
+    plaintext: &[u8],
+    material: &[u8],
+    id: &[u8],
+    iv: &[u8],
+) -> Vec<u8> {
     let (mut aes_key, mut mac_key) = derive_keys(p, material);
     let mut ks = keystream(p, &aes_key, iv, plaintext.len());
     let ct = xor(plaintext, &ks);

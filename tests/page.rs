@@ -15,7 +15,10 @@ fn filled_in(page: &str, template: &str) -> Option<(String, String)> {
     let (b, c) = rest.split_once("__WASM_BASE64__")?;
     let page = page.strip_prefix(a)?.strip_suffix(c)?;
     let (rustc, wasm) = page.split_once(b)?;
-    let base64 = |s: &str| s.bytes().all(|x| x.is_ascii_alphanumeric() || b"+/=".contains(&x));
+    let base64 = |s: &str| {
+        s.bytes()
+            .all(|x| x.is_ascii_alphanumeric() || b"+/=".contains(&x))
+    };
     (!rustc.contains('\n') && base64(wasm)).then(|| (rustc.to_string(), wasm.to_string()))
 }
 
@@ -31,7 +34,9 @@ fn recovery_page_is_up_to_date() {
     let rustc = Command::new("rustc").arg("--version").output().unwrap();
     let rustc = String::from_utf8_lossy(&rustc.stdout).trim().to_string();
     if rustc != built_with {
-        eprintln!("not rebuilding the engine: the page was built with {built_with}, this is {rustc}");
+        eprintln!(
+            "not rebuilding the engine: the page was built with {built_with}, this is {rustc}"
+        );
         return;
     }
     let dir = Path::new(ROOT).join("target/page-check");

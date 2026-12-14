@@ -50,7 +50,10 @@ fn lines_html(lines: &[&str]) -> String {
                     // Columns: data from the first group, the check after it.
                     // The number (after any padding), then two spaces.
                     let pad = line.len() - line.trim_start().len();
-                    let digits = line[pad..].chars().take_while(|c| c.is_ascii_digit()).count();
+                    let digits = line[pad..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit())
+                        .count();
                     let data = pad + digits + 2;
                     let check = line.rfind("  ").unwrap_or(0) + 2;
                     let mut cols = " ".repeat(data);
@@ -59,7 +62,11 @@ fn lines_html(lines: &[&str]) -> String {
                     cols.push_str("spares: only to fix typos");
                     out.push(format!("<span class=\"cols\">{}</span>", esc(&cols)));
                 }
-                out.push(format!("{} <span class=\"spare\">|{}</span>", esc(line), esc(spares)));
+                out.push(format!(
+                    "{} <span class=\"spare\">|{}</span>",
+                    esc(line),
+                    esc(spares)
+                ));
             }
             None => out.push(esc(l)),
         }
@@ -163,7 +170,8 @@ mod tests {
         let rows: Vec<&str> = plain.lines().collect();
         let cols = rows.iter().position(|r| r.contains("data: 32")).unwrap();
         let first = rows[cols + 1];
-        let number_end = first.len() - first.trim_start().len() + first.trim_start().find(' ').unwrap();
+        let number_end =
+            first.len() - first.trim_start().len() + first.trim_start().find(' ').unwrap();
         let data = number_end + first[number_end..].find(|c: char| c != ' ').unwrap();
         assert_eq!(rows[cols].find("data"), Some(data));
         assert_eq!(rows[cols].find("check"), first.rfind("  ").map(|i| i + 2));

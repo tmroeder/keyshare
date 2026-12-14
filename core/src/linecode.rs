@@ -80,7 +80,9 @@ mod tests {
     use super::*;
 
     fn line(seed: u16) -> Vec<u16> {
-        let info: Vec<u16> = (0..INFO as u16).map(|i| (i * 389 + seed * 71 + 3) % 1024).collect();
+        let info: Vec<u16> = (0..INFO as u16)
+            .map(|i| (i * 389 + seed * 71 + 3) % 1024)
+            .collect();
         let mut all = info.clone();
         all.extend(spares(&info));
         all

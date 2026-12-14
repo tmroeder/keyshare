@@ -335,7 +335,11 @@ mod tests {
                     let pos = (i * 7 + 3) % n;
                     ys[pos] ^= 1 + (r.sym() % 1023);
                 }
-                assert_eq!(berlekamp_welch(&xs, &ys, k), Some(f.clone()), "n={n} k={k} errors={errors}");
+                assert_eq!(
+                    berlekamp_welch(&xs, &ys, k),
+                    Some(f.clone()),
+                    "n={n} k={k} errors={errors}"
+                );
             }
         }
     }

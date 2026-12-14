@@ -146,7 +146,10 @@ mod tests {
             for n in [0usize, 1, 15, 16, 17, 100] {
                 let mut want = vec![0u8; n];
                 aes256_ctr(&key, &iv, &mut want);
-                assert_eq!(keyshare_core::container::keystream(&RustCrypto, &key, &iv, n), want);
+                assert_eq!(
+                    keyshare_core::container::keystream(&RustCrypto, &key, &iv, n),
+                    want
+                );
             }
         }
     }

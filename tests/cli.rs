@@ -133,7 +133,18 @@ fn force_replaces_files_and_links_privately() {
     let open = s.dir.path("open");
     std::fs::write(&open, b"old").unwrap();
     std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let (code, _, err) = run(&["decrypt", "--force", "--out", &open, &s.ct(), &shares[0], &shares[1]], "");
+    let (code, _, err) = run(
+        &[
+            "decrypt",
+            "--force",
+            "--out",
+            &open,
+            &s.ct(),
+            &shares[0],
+            &shares[1],
+        ],
+        "",
+    );
     assert_eq!(code, 0, "{err}");
     assert_eq!(std::fs::read(&open).unwrap(), s.plaintext);
     assert_eq!(mode(&open), 0o600);
@@ -142,13 +153,32 @@ fn force_replaces_files_and_links_privately() {
     std::fs::write(&elsewhere, b"untouched").unwrap();
     let link = s.dir.path("link");
     std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
-    let (code, _, err) = run(&["decrypt", "--out", &link, &s.ct(), &shares[0], &shares[1]], "");
+    let (code, _, err) = run(
+        &["decrypt", "--out", &link, &s.ct(), &shares[0], &shares[1]],
+        "",
+    );
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("already exists"), "{err}");
-    let (code, _, err) = run(&["decrypt", "--force", "--out", &link, &s.ct(), &shares[0], &shares[1]], "");
+    let (code, _, err) = run(
+        &[
+            "decrypt",
+            "--force",
+            "--out",
+            &link,
+            &s.ct(),
+            &shares[0],
+            &shares[1],
+        ],
+        "",
+    );
     assert_eq!(code, 0, "{err}");
     assert_eq!(std::fs::read(&elsewhere).unwrap(), b"untouched");
-    assert!(!std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+    assert!(
+        !std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
     assert_eq!(std::fs::read(&link).unwrap(), s.plaintext);
     assert_eq!(mode(&link), 0o600);
     let leftovers: Vec<_> = std::fs::read_dir(s.dir.path("."))
@@ -237,7 +267,13 @@ fn typos_are_caught_and_repaired() {
         let rest: String = rest
             .chars()
             .enumerate()
-            .map(|(i, c)| if i % 6 == 2 && c.is_ascii_alphanumeric() { if c == 'Z' { 'Y' } else { 'Z' } } else { c })
+            .map(|(i, c)| {
+                if i % 6 == 2 && c.is_ascii_alphanumeric() {
+                    if c == 'Z' { 'Y' } else { 'Z' }
+                } else {
+                    c
+                }
+            })
             .collect();
         format!("{num}{rest}")
     });
@@ -403,12 +439,12 @@ fn type_in_a_share() {
     let script = [
         header.replacen("KEYSHARE-3 SHARE", "KEYSHARE-3 SHARE X", 1), // garbled header
         header.to_lowercase(),
-        wrong,                  // line 1 with a typo
-        first_spares,           // its first spares fix it
-        String::new(),          // line 2 unreadable: skip
-        wrong3,                 // line 3 with three typos
-        "0000".into(),          // not enough to fix them (and wrong)
-        compact(&lines[2]),     // line 3 retyped: compactly, no number
+        wrong,              // line 1 with a typo
+        first_spares,       // its first spares fix it
+        String::new(),      // line 2 unreadable: skip
+        wrong3,             // line 3 with three typos
+        "0000".into(),      // not enough to fix them (and wrong)
+        compact(&lines[2]), // line 3 retyped: compactly, no number
     ]
     .join("\n")
         + "\n";
@@ -416,7 +452,11 @@ fn type_in_a_share() {
     let (code, stdout, stderr) = run(&["type", &out], &script);
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(stdout.contains("doesn't check out yet"), "{stdout}");
-    assert_eq!(stdout.matches("doesn't check out yet").count(), 3, "{stdout}");
+    assert_eq!(
+        stdout.matches("doesn't check out yet").count(),
+        3,
+        "{stdout}"
+    );
     assert!(stdout.contains("skipped"), "{stdout}");
     assert!(
         !stdout.contains("line 4>"),
@@ -488,14 +528,14 @@ fn recover_wizard_typed_and_loaded() {
     let input = [
         String::new(),
         header_line(&share3),
-        String::new(),                         // skip line 1
-        typo,                                  // rejected
+        String::new(),                            // skip line 1
+        typo,                                     // rejected
         lines[1].to_lowercase().replace(' ', ""), // line 2, lowercase, no spaces
         lines[2].clone(),
-        String::new(),                         // "press Enter"
-        format!("'{}'", s.share(5)),           // a dragged-in file
+        String::new(),               // "press Enter"
+        format!("'{}'", s.share(5)), // a dragged-in file
         String::new(),
-        s.ct(),                                // a ciphertext where a share is wanted
+        s.ct(), // a ciphertext where a share is wanted
         s.share(1),
         s.ct(),
     ]
@@ -504,7 +544,10 @@ fn recover_wizard_typed_and_loaded() {
     let (code, stdout, err) = run(&["recover", "--plain", &out], &input);
     assert_eq!(code, 0, "{stdout}{err}");
     assert!(stdout.contains("doesn't check out"), "{stdout}");
-    assert!(stdout.contains("That is the ciphertext, not a share"), "{stdout}");
+    assert!(
+        stdout.contains("That is the ciphertext, not a share"),
+        "{stdout}"
+    );
     assert_eq!(std::fs::read(&out).unwrap(), s.plaintext);
 }
 
@@ -554,13 +597,28 @@ fn share_whose_header_names_another_share_is_refused() {
     std::fs::write(&forged, armor::encode(&two.header, &one.payload)).unwrap();
     let (code, err) = s.decrypt(&s.ct(), &[s.share(1), forged.clone()], &[]);
     assert_ne!(code, 0, "{err}");
-    assert!(err.contains("says it is share 2, but the share inside it is share 1"), "{err}");
+    assert!(
+        err.contains("says it is share 2, but the share inside it is share 1"),
+        "{err}"
+    );
 
     // The guided recovery says so too, and lets the user go on.
     let out = s.dir.path("recovered");
-    let input = [String::new(), s.share(1), String::new(), forged, s.share(3), s.ct()].join("\n") + "\n";
+    let input = [
+        String::new(),
+        s.share(1),
+        String::new(),
+        forged,
+        s.share(3),
+        s.ct(),
+    ]
+    .join("\n")
+        + "\n";
     let (code, stdout, err) = run(&["recover", "--plain", &out], &input);
-    assert!(stdout.contains("says it is share 2, but the share inside it is share 1"), "{stdout}{err}");
+    assert!(
+        stdout.contains("says it is share 2, but the share inside it is share 1"),
+        "{stdout}{err}"
+    );
     assert_eq!(code, 0, "{stdout}{err}");
     assert_eq!(std::fs::read(&out).unwrap(), s.plaintext);
 }
@@ -575,8 +633,8 @@ fn recover_wizard_rejects_wrong_pages() {
         "KEYSHARE-3 SHARE this is not right".into(),
         s.share(1),
         String::new(),
-        s.share(1),           // the same share again
-        other.share(2),       // another set
+        s.share(1),     // the same share again
+        other.share(2), // another set
         s.share(3),
         s.ct(),
     ]

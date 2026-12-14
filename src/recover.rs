@@ -74,7 +74,9 @@ fn ask(io: &mut Io, prompt: &str) -> Result<String> {
     let line = read_line(io, prompt)?;
     let t = line.trim();
     if t.eq_ignore_ascii_case("quit") || t.eq_ignore_ascii_case("exit") {
-        return Err(Error::Invalid("recovery stopped; nothing was written".into()));
+        return Err(Error::Invalid(
+            "recovery stopped; nothing was written".into(),
+        ));
     }
     Ok(t.to_string())
 }
@@ -180,7 +182,12 @@ impl Session {
                         if let Some(m) = describe_report(&path, &d.report) {
                             writeln!(io.stdout, "  {}", st.dim(&m))?;
                         }
-                        writeln!(io.stdout, "  {} Loaded {}.", st.tick(), d.header.description())?;
+                        writeln!(
+                            io.stdout,
+                            "  {} Loaded {}.",
+                            st.tick(),
+                            d.header.description()
+                        )?;
                         self.remember(&d.header);
                         return Ok((d.header, d.payload));
                     }
@@ -232,9 +239,13 @@ impl Session {
 /// Why a share page can't be used because the share inside it is not the one
 /// its header names, if so.
 fn number_mismatch(h: &Header, payload: &[u8]) -> Option<String> {
-    let Kind::Share { x, .. } = h.kind else { return None };
+    let Kind::Share { x, .. } = h.kind else {
+        return None;
+    };
     let m = sharing::number_mismatch(x, payload)?;
-    Some(format!("That page can't be used: {m}. Please use a different share."))
+    Some(format!(
+        "That page can't be used: {m}. Please use a different share."
+    ))
 }
 
 /// A row of marks, one per line: read, skipped, or not yet asked.
@@ -357,11 +368,18 @@ fn type_lines(io: &mut Io, st: Style, h: &Header) -> Result<Option<(Zeroizing<Ve
                                 j + 1
                             ),
                         )?;
-                        if yes.is_empty() || yes.eq_ignore_ascii_case("y") || yes.eq_ignore_ascii_case("yes") {
+                        if yes.is_empty()
+                            || yes.eq_ignore_ascii_case("y")
+                            || yes.eq_ignore_ascii_case("yes")
+                        {
                             c.offer(j, &text);
                             writeln!(io.stdout, "  {} Saved it as line {}.", st.tick(), j + 1)?
                         } else {
-                            writeln!(io.stdout, "  Not saved. Type line {} again, or press Enter to skip it.", i + 1)?
+                            writeln!(
+                                io.stdout,
+                                "  Not saved. Type line {} again, or press Enter to skip it.",
+                                i + 1
+                            )?
                         }
                     }
                     LineResult::ChecksumMismatch => {
@@ -404,7 +422,10 @@ fn type_lines(io: &mut Io, st: Style, h: &Header) -> Result<Option<(Zeroizing<Ve
 fn share_list(s: &Session) -> String {
     let mut xs: Vec<u8> = s.shares.iter().map(|(x, _)| *x).collect();
     xs.sort_unstable();
-    xs.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ")
+    xs.iter()
+        .map(|x| x.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Asks for one more share.
@@ -416,7 +437,11 @@ fn add_share(io: &mut Io, s: &mut Session) -> Result<()> {
         (Some(need), Some(total)) => writeln!(
             io.stdout,
             "Shares entered so far: {} ({} of the {need} needed; {total} were made).\n",
-            if s.shares.is_empty() { "none".into() } else { share_list(s) },
+            if s.shares.is_empty() {
+                "none".into()
+            } else {
+                share_list(s)
+            },
             s.shares.len().min(need)
         )?,
         _ => writeln!(
@@ -455,11 +480,21 @@ pub fn recover(args: &[String], io: &mut Io) -> Result<i32> {
                 )));
             }
             a if out_arg.is_none() => out_arg = Some(a.to_string()),
-            _ => return Err(Error::Invalid("usage: keyshare recover [--plain] [OUTPUT]".into())),
+            _ => {
+                return Err(Error::Invalid(
+                    "usage: keyshare recover [--plain] [OUTPUT]".into(),
+                ));
+            }
         }
     }
     let st = Style { color: !plain };
-    let mut s = Session { style: st, id: None, need: None, total: None, shares: Vec::new() };
+    let mut s = Session {
+        style: st,
+        id: None,
+        need: None,
+        total: None,
+        shares: Vec::new(),
+    };
 
     st.clear(io)?;
     writeln!(
@@ -503,9 +538,8 @@ pub fn recover(args: &[String], io: &mut Io) -> Result<i32> {
     // Decrypt, adding shares if the ones given don't fit.
     let plaintext = loop {
         let shares: Vec<Share> = s.shares.iter().map(|(_, sh)| sh.clone()).collect();
-        let opened = sharing::combine(&shares, s.need).and_then(|c| {
-            container::open(&sealed, &c.secret).map(|p| (p, c.bad_shares))
-        });
+        let opened = sharing::combine(&shares, s.need)
+            .and_then(|c| container::open(&sealed, &c.secret).map(|p| (p, c.bad_shares)));
         match opened {
             Ok((p, bad)) => {
                 if !bad.is_empty() {
@@ -530,11 +564,15 @@ pub fn recover(args: &[String], io: &mut Io) -> Result<i32> {
                 )?;
                 let more = s.total.is_some_and(|n| s.shares.len() < n);
                 if !more {
-                    return Err(Error::Invalid("could not recover the file; nothing was written".into()));
+                    return Err(Error::Invalid(
+                        "could not recover the file; nothing was written".into(),
+                    ));
                 }
                 let yn = ask(io, "Add another share? (yes/no) ")?;
                 if !yn.to_ascii_lowercase().starts_with('y') {
-                    return Err(Error::Invalid("could not recover the file; nothing was written".into()));
+                    return Err(Error::Invalid(
+                        "could not recover the file; nothing was written".into(),
+                    ));
                 }
                 add_share(io, &mut s)?;
             }
@@ -550,7 +588,10 @@ pub fn recover(args: &[String], io: &mut Io) -> Result<i32> {
         st.tick(),
         plaintext.len()
     )?;
-    let default = format!("recovered-{}", armor::format_id(&s.id.expect("pages were read")));
+    let default = format!(
+        "recovered-{}",
+        armor::format_id(&s.id.expect("pages were read"))
+    );
     let mut name = out_arg;
     loop {
         let path = match name.take() {

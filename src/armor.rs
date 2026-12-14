@@ -141,7 +141,11 @@ impl Header {
             } else {
                 Kind::Ciphertext
             },
-            id: h.id.as_slice().try_into().expect("a valid header has a 5-byte id"),
+            id: h
+                .id
+                .as_slice()
+                .try_into()
+                .expect("a valid header has a 5-byte id"),
             bytes: h.bytes,
             block_data: h.k,
             block_parity: h.p,
@@ -360,7 +364,10 @@ fn fec_error(h: &Header, e: fec::Error) -> Error {
 
 fn report(present: &[bool], d: &fec::Decoded) -> Report {
     Report {
-        missing: (0..present.len()).filter(|&i| !present[i]).map(|i| i + 1).collect(),
+        missing: (0..present.len())
+            .filter(|&i| !present[i])
+            .map(|i| i + 1)
+            .collect(),
         corrected: d.corrected.iter().map(|i| i + 1).collect(),
     }
 }
@@ -807,7 +814,11 @@ mod tests {
         // With a wrong number in front, and with a typo fixed by spares.
         assert_eq!(c.locate(&format!("7 {bare}")), Some(3));
         let spares = body[3].split('|').nth(1).unwrap();
-        let typo = format!("{}{}", if bare.starts_with('Z') { "Y" } else { "Z" }, &bare[1..]);
+        let typo = format!(
+            "{}{}",
+            if bare.starts_with('Z') { "Y" } else { "Z" },
+            &bare[1..]
+        );
         assert_eq!(c.locate(&typo), None);
         assert_eq!(c.locate(&format!("{typo} {spares}")), Some(3));
         // Offered at the index found, it is stored there.
@@ -857,7 +868,11 @@ mod tests {
                     return format!("{l}\n");
                 }
                 let rest = t.split_once(' ').map(|(_, r)| r.trim_start()).unwrap_or(t);
-                if rest.split(' ').next().is_some_and(|g| g.bytes().all(|c| c.is_ascii_digit())) {
+                if rest
+                    .split(' ')
+                    .next()
+                    .is_some_and(|g| g.bytes().all(|c| c.is_ascii_digit()))
+                {
                     digit_first += 1;
                 }
                 format!("{rest}\n")

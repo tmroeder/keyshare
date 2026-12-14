@@ -283,7 +283,8 @@ pub fn header_eq(a: &Header, b: &Header) -> bool {
 /// Whether a header is valid: 5-byte id, payload of 1 to [`MAX_BYTES`] bytes,
 /// a valid block layout, and for shares `1 ≤ x ≤ n`, `1 ≤ t ≤ n`.
 pub fn header_valid(h: &Header) -> bool {
-    if h.id.len() != 5 || h.bytes == 0 || h.bytes > MAX_BYTES || !fec::layout_ok(h.bytes, h.k, h.p) {
+    if h.id.len() != 5 || h.bytes == 0 || h.bytes > MAX_BYTES || !fec::layout_ok(h.bytes, h.k, h.p)
+    {
         return false;
     }
     if h.share {
@@ -889,9 +890,17 @@ fn fits(chars: Vec<u8>) -> Option<Vec<u8>> {
 pub fn readings(input: &[u8]) -> Readings {
     let (ws, lens) = words(input);
     let (number, skip) = line_number(&ws, &lens);
-    let after = if skip > 0 { fits(strip_marks(&ws, skip)) } else { None };
+    let after = if skip > 0 {
+        fits(strip_marks(&ws, skip))
+    } else {
+        None
+    };
     let whole = fits(strip_marks(&ws, 0));
-    Readings { number, after, whole }
+    Readings {
+        number,
+        after,
+        whole,
+    }
 }
 
 /// How many characters of a typed line count (after a printed number, if
@@ -920,7 +929,11 @@ pub enum Next {
     Done,
     /// Block `block` has `have` lines and needs `need`, and the lines not yet
     /// tried can't make up the difference.
-    Impossible { block: usize, have: usize, need: usize },
+    Impossible {
+        block: usize,
+        have: usize,
+        need: usize,
+    },
 }
 
 /// Collects numbered lines, all at once or one at a time.
@@ -1061,22 +1074,28 @@ pub fn offer<H: Hash>(hash: &H, c: &mut Collector, index: usize, input: &[u8]) -
         }
         None => {}
     }
-    if any { LineResult::ChecksumMismatch } else { LineResult::Malformed }
+    if any {
+        LineResult::ChecksumMismatch
+    } else {
+        LineResult::Malformed
+    }
 }
 
 /// The first line, counting from 0, whose check matches `cand`.
 fn match_any<H: Hash>(hash: &H, c: &Collector, cand: Option<(Vec<u8>, u32)>) -> Option<usize> {
     match cand {
         Some((line, check)) => {
+            // No early return inside the loop: Aeneas doesn't support one.
             let total = c.present.len();
-            let mut i = 0;
-            while i < total {
+            let mut found: Option<usize> = None;
+            let mut i = total;
+            while i > 0 {
+                i -= 1;
                 if line_check(hash, &c.header, i, &line) == check {
-                    return Some(i);
+                    found = Some(i);
                 }
-                i += 1;
             }
-            None
+            found
         }
         None => None,
     }
@@ -1091,30 +1110,32 @@ fn match_any<H: Hash>(hash: &H, c: &Collector, cand: Option<(Vec<u8>, u32)>) -> 
 /// block's spare lines or caught by the MAC.
 pub fn locate<H: Hash>(hash: &H, c: &Collector, input: &[u8]) -> Option<usize> {
     let r = readings(input);
-    let mut cands: Vec<Vec<u8>> = Vec::new();
     match r.after {
-        Some(chars) => cands.push(chars),
+        Some(chars) => match locate_chars(hash, c, &chars) {
+            Some(i) => return Some(i),
+            None => {}
+        },
         None => {}
     }
     match r.whole {
-        Some(chars) => cands.push(chars),
-        None => {}
+        Some(chars) => locate_chars(hash, c, &chars),
+        None => None,
     }
-    let mut j = 0;
-    while j < cands.len() {
-        match match_any(hash, c, direct_line(&cands[j])) {
-            Some(i) => return Some(i),
-            None => {}
-        }
-        if cands[j].len() > LINE_CHARS {
-            match match_any(hash, c, rebuild_line(&cands[j])) {
-                Some(i) => return Some(i),
-                None => {}
+}
+
+/// [`locate`] for one reading: its 38 characters as they are, then rebuilt
+/// with its spares.
+fn locate_chars<H: Hash>(hash: &H, c: &Collector, chars: &[u8]) -> Option<usize> {
+    match match_any(hash, c, direct_line(chars)) {
+        Some(i) => Some(i),
+        None => {
+            if chars.len() > LINE_CHARS {
+                match_any(hash, c, rebuild_line(chars))
+            } else {
+                None
             }
         }
-        j += 1;
     }
-    None
 }
 
 /// Marks line `index` as unreadable.
@@ -1408,7 +1429,9 @@ mod tests {
 
     #[test]
     fn base32_round_trip() {
-        let b: Vec<u8> = (0..20u8).map(|i| i.wrapping_mul(53).wrapping_add(7)).collect();
+        let b: Vec<u8> = (0..20u8)
+            .map(|i| i.wrapping_mul(53).wrapping_add(7))
+            .collect();
         let s = b32_encode(&b);
         assert_eq!(s.len(), 32);
         assert_eq!(b32_decode(&s).unwrap(), b);
@@ -1441,13 +1464,24 @@ mod tests {
     }
 
     fn header() -> Header {
-        Header { share: true, x: 2, n: 3, t: 2, id: vec![1, 2, 3, 4, 5], bytes: 40, k: 2, p: 3 }
+        Header {
+            share: true,
+            x: 2,
+            n: 3,
+            t: 2,
+            id: vec![1, 2, 3, 4, 5],
+            bytes: 40,
+            k: 2,
+            p: 3,
+        }
     }
 
     /// Line 0's printed text, and its characters without spaces, number or bar.
     fn printed() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         let h = header();
-        let line: Vec<u8> = (0..20u8).map(|i| i.wrapping_mul(29).wrapping_add(3)).collect();
+        let line: Vec<u8> = (0..20u8)
+            .map(|i| i.wrapping_mul(29).wrapping_add(3))
+            .collect();
         let text = render_line(&TestHash, &h, 0, &line);
         let (chars, spare) = line_chars(&TestHash, &h, 0, &line);
         assert_eq!((chars.len(), spare.len()), (LINE_CHARS, SPARE_CHARS));
@@ -1462,11 +1496,17 @@ mod tests {
     fn printed_line_reads_back() {
         let (text, chars, _) = printed();
         let mut c = collector(header());
-        assert!(matches!(offer(&TestHash, &mut c, 0, &text), LineResult::Accepted(0)));
+        assert!(matches!(
+            offer(&TestHash, &mut c, 0, &text),
+            LineResult::Accepted(0)
+        ));
         // Without its number or spares, in lower case.
         let mut c = collector(header());
         let lower: Vec<u8> = chars.iter().map(|b| b.to_ascii_lowercase()).collect();
-        assert!(matches!(offer(&TestHash, &mut c, 0, &lower), LineResult::Accepted(0)));
+        assert!(matches!(
+            offer(&TestHash, &mut c, 0, &lower),
+            LineResult::Accepted(0)
+        ));
     }
 
     #[test]
@@ -1482,12 +1522,21 @@ mod tests {
             let mut c = collector(header());
             let mut short = typed.clone();
             short.extend_from_slice(&spare[..4 * typos - 1]);
-            assert!(matches!(offer(&TestHash, &mut c, 0, &short), LineResult::ChecksumMismatch));
+            assert!(matches!(
+                offer(&TestHash, &mut c, 0, &short),
+                LineResult::ChecksumMismatch
+            ));
             // ...and with 4 spare characters per typo, it does.
             let mut enough = typed.clone();
             enough.extend_from_slice(&spare[..4 * typos]);
             let mut c = collector(header());
-            assert!(matches!(offer(&TestHash, &mut c, 0, &enough), LineResult::Accepted(0)), "typos={typos}");
+            assert!(
+                matches!(
+                    offer(&TestHash, &mut c, 0, &enough),
+                    LineResult::Accepted(0)
+                ),
+                "typos={typos}"
+            );
         }
     }
 
@@ -1496,7 +1545,9 @@ mod tests {
         // Find a line whose data starts with 4 digits.
         let h = header();
         for seed in 0..=255u8 {
-            let line: Vec<u8> = (0..20u8).map(|i| i.wrapping_mul(seed).wrapping_add(seed)).collect();
+            let line: Vec<u8> = (0..20u8)
+                .map(|i| i.wrapping_mul(seed).wrapping_add(seed))
+                .collect();
             let (chars, _) = line_chars(&TestHash, &h, 0, &line);
             if !chars[..4].iter().all(|c| c.is_ascii_digit()) {
                 continue;
@@ -1505,7 +1556,10 @@ mod tests {
             typed.push(b' ');
             typed.extend_from_slice(&chars[4..]);
             let mut c = collector(header());
-            assert!(matches!(offer(&TestHash, &mut c, 0, &typed), LineResult::Accepted(0)));
+            assert!(matches!(
+                offer(&TestHash, &mut c, 0, &typed),
+                LineResult::Accepted(0)
+            ));
             return;
         }
         panic!("no line starting with digits");
